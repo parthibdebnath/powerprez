@@ -61,15 +61,19 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
     const [pt, , pb] = body.padding;
     const avail = h * (1 - (inset ? inset[0] + inset[2] : 0)) - pt - pb;
     // Measure at scale 1, then refine (reflow changes height non-linearly).
+    // Measure the real rendered height (post-zoom) in slide units: getBoundingClientRect
+    // includes ancestor transforms, so divide by the box's own scale factor.
+    const box = el.parentElement!;
+    const k = box.getBoundingClientRect().height / Math.max(1, box.offsetHeight) || 1;
+    const fits = (z: number) => { el.style.zoom = String(z); return el.getBoundingClientRect().height / k <= avail + 0.5; };
     let s = 1;
-    el.style.zoom = '1';
-    for (let i = 0; i < 4; i++) {
-      el.style.zoom = String(s);
-      const hh = el.scrollHeight * s;
-      if (hh <= avail + 0.5) break;
-      s = Math.max(0.25, s * (avail / hh) * 0.995);
+    if (!fits(1)) {
+      // Wrapping changes non-linearly with size → binary-search the largest scale that fits.
+      let lo = 0.15, hi = 1;
+      for (let i = 0; i < 9; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+      s = Math.floor(lo * 1000) / 1000;
     }
-    el.style.zoom = '';
+    el.style.zoom = s === 1 ? '' : String(s); // keep in sync with what React renders
     if (Math.abs(s - fit) > 0.005) setFit(s);
   }, [shrink, body.html, body.style, body.padding, w, h, inset]); // eslint-disable-line
 
