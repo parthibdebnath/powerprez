@@ -145,13 +145,21 @@ export function onAssetsChanged(fn: () => void) {
 }
 
 /** Remote URLs from a published deck (no IDB). */
+const mimes = new Map<string, string>();
+/** MIME type of an asset, once known (from import, IndexedDB, or a published deck). */
+export const assetMime = (id: string | null | undefined) => (id ? mimes.get(id) ?? null : null);
+
 export function registerRemoteAssets(assets: Deck['assets']) {
-  for (const a of Object.values(assets)) if (a.url && !urls.has(a.id)) urls.set(a.id, a.url);
+  for (const a of Object.values(assets)) {
+    if (a.mime) mimes.set(a.id, a.mime);
+    if (a.url && !urls.has(a.id)) urls.set(a.id, a.url);
+  }
   listeners.forEach((l) => l());
 }
 
 export async function putAsset(id: string, blob: Blob): Promise<string> {
   await idb.put('assets', id, blob);
+  if (blob.type) mimes.set(id, blob.type);
   const url = URL.createObjectURL(blob);
   urls.set(id, url);
   listeners.forEach((l) => l());
@@ -172,6 +180,7 @@ export function loadAssetUrl(id: string): Promise<string | null> {
     p = idb.get<Blob>('assets', id).then((b) => {
       pending.delete(id);
       if (!b) return null;
+      if (b.type) mimes.set(id, b.type);
       const u = URL.createObjectURL(b);
       urls.set(id, u);
       listeners.forEach((l) => l());
@@ -185,4 +194,23 @@ export function loadAssetUrl(id: string): Promise<string | null> {
 /** Make sure all assets of a deck are resolvable (and decoded, for images) before presenting. */
 export async function preloadDeckAssets(deck: Deck): Promise<void> {
   await Promise.all(Object.keys(deck.assets).map((id) => deck.assets[id].url ? Promise.resolve() : loadAssetUrl(id)));
+}
+
+// ---------------- Raw bytes (for GIF stills / restarts) ----------------
+
+const blobCache = new Map<string, Promise<Blob | null>>();
+/** The asset's bytes: from IndexedDB, or fetched once from its published URL and kept in memory. */
+export function assetBlob(id: string): Promise<Blob | null> {
+  let p = blobCache.get(id);
+  if (!p) {
+    p = getAssetBlob(id).catch(() => undefined).then(async (b) => {
+      if (b) return b;
+      const u = urls.get(id);
+      if (!u || u.startsWith('blob:')) return null;
+      const res = await fetch(u);
+      return res.ok ? await res.blob() : null;
+    }).catch(() => null);
+    blobCache.set(id, p);
+  }
+  return p;
 }

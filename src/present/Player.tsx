@@ -1,6 +1,7 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Deck, Slide } from '../model/types';
 import { SlideView } from '../render/SlideView';
+import { ShownCtx } from '../render/ElementView';
 import { MorphStage } from '../engine/MorphStage';
 import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type Step, type Persist } from '../engine/animations';
 import { transitionSpec } from '../engine/transitions';
@@ -73,6 +74,14 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const steps: Step[] = slide ? stepsBySlide.get(slide.id) || [] : [];
 
   const rootRef = useRef<HTMLDivElement>(null);
+  // How many times each slide has appeared (restarts GIFs on every appearance).
+  const shownCount = useRef(new Map<string, number>());
+  const lastShown = useRef<string | null>(null);
+  if (slide && !ended && lastShown.current !== slide.id) {
+    lastShown.current = slide.id;
+    shownCount.current.set(slide.id, (shownCount.current.get(slide.id) || 0) + 1);
+  }
+  if (ended) lastShown.current = null;
   const roots = useRef(new Map<string, HTMLDivElement>());
   const refCbs = useRef(new Map<string, (n: HTMLDivElement | null) => void>());
   const layerRef = (id: string) => {
@@ -371,7 +380,9 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
         <div className="player-3d" style={spec?.perspective ? { perspective: W * 1.6 } : undefined}>
           {layers.map((l) => (
             <div key={l.s.id} ref={layerRef(l.s.id)} className={'player-layer' + (l.visible ? '' : ' player-prefetch')} style={{ zIndex: l.z }} aria-hidden={!l.visible}>
-              <SlideView slide={l.s} theme={theme} width={W} height={H} mode="present" hiddenIds={l.hidden} slideNumber={slideNo(l.s)} />
+              <ShownCtx.Provider value={l.visible ? shownCount.current.get(l.s.id) || 0 : 0}>
+                <SlideView slide={l.s} theme={theme} width={W} height={H} mode="present" hiddenIds={l.hidden} slideNumber={slideNo(l.s)} />
+              </ShownCtx.Provider>
             </div>
           ))}
         </div>

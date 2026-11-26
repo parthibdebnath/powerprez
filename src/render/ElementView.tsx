@@ -1,4 +1,5 @@
-import { createContext, memo, useContext, useId, type CSSProperties, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { isAnimated, stillUrl, freshUrl } from './animatedImages';
 import type {
   SlideElement, Theme, ShapeElement, TextElement, ImageElement, LineElement, TableElement, MediaElement, GroupElement, Fill, ArrowHead,
 } from '../model/types';
@@ -13,6 +14,10 @@ export type RenderMode = 'edit' | 'thumb' | 'present';
 
 /** Element ids hidden by pending builds — reaches children inside groups too. */
 export const HiddenCtx = createContext<Set<string> | null>(null);
+/** Render animated images (GIFs) as a still first frame — set by slide thumbnails. */
+export const StillCtx = createContext(false);
+/** Increments each time this slide appears in the slideshow (restarts GIFs). 0 = not shown. */
+export const ShownCtx = createContext(0);
 /** Element whose text is being edited in an overlay (its own text is hidden). */
 export const EditingTextCtx = createContext<string | null>(null);
 
@@ -128,8 +133,36 @@ export function cropStyle(el: Pick<ImageElement, 'crop' | 'w' | 'h'>): CSSProper
   return { position: 'absolute', left: -l * fw, top: -t * fh, width: fw, height: fh, maxWidth: 'none' };
 }
 
+/** Source for an image, handling GIF stills (thumbnails) and restarts (slideshow). */
+function useImageSrc(assetId: string, mode: RenderMode): string | null {
+  const url = useAssetUrl(assetId);
+  const still = useContext(StillCtx);
+  const shown = useContext(ShownCtx);
+  const animated = !!url && isAnimated(assetId);
+  const [alt, setAlt] = useState<string | null>(null);
+  const owned = useRef<string | null>(null); // fresh URLs we must revoke
+  useEffect(() => {
+    let alive = true;
+    if (!animated) { setAlt(null); return; }
+    if (still) {
+      stillUrl(assetId).then((u) => { if (alive) setAlt(u); });
+    } else if (mode === 'present' && shown > 0) {
+      freshUrl(assetId).then((u) => {
+        if (!alive) { if (u) URL.revokeObjectURL(u); return; }
+        const prev = owned.current;
+        owned.current = u;
+        setAlt(u);
+        if (prev) setTimeout(() => URL.revokeObjectURL(prev), 2000);
+      });
+    } else setAlt(null);
+    return () => { alive = false; };
+  }, [animated, still, shown, mode, assetId]);
+  useEffect(() => () => { if (owned.current) URL.revokeObjectURL(owned.current); }, []);
+  return alt ?? url;
+}
+
 const ImageView = memo(function ImageView({ el, theme, mode }: { el: ImageElement; theme: Theme; mode: RenderMode }) {
-  const url = useAssetUrl(el.assetId);
+  const url = useImageSrc(el.assetId, mode);
   const clip = el.mask ? `path("${shapePath(el.mask, el.w, el.h, 0.15)}")` : undefined;
   const wrap: CSSProperties = {
     position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: el.mask ? undefined : el.radius,

@@ -1,6 +1,6 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import type { Slide, Theme, SlideElement, Fill } from '../model/types';
-import { ElementView, HiddenCtx, type RenderMode } from './ElementView';
+import { ElementView, HiddenCtx, StillCtx, type RenderMode } from './ElementView';
 import { fillCss } from './fill';
 import { useAssetsVersion } from './useAsset';
 import { resolveColor } from '../model/util';
@@ -62,7 +62,9 @@ export const SlideThumb = memo(function SlideThumb({ slide, theme, width, height
   return (
     <div className="thumb-wrap" style={{ position: 'relative', width: boxWidth, height: height * s, overflow: 'hidden' }}>
       <div style={{ position: 'absolute', left: 0, top: 0, width, height, transform: `scale(${s})`, transformOrigin: '0 0' }}>
-        <SlideView slide={slide} theme={theme} width={width} height={height} mode="thumb" />
+        <StillCtx.Provider value>
+          <SlideView slide={slide} theme={theme} width={width} height={height} mode="thumb" />
+        </StillCtx.Provider>
       </div>
     </div>
   );
