@@ -1,0 +1,18 @@
+import puppeteer from 'puppeteer-core';
+const out = process.argv[2];
+const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1440, height: 900 });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+await page.goto('http://localhost:5173/', { waitUntil: 'networkidle0' });
+await page.click('.doc-card.tour');
+await page.waitForSelector('.canvas-slide'); await sleep(800);
+await page.evaluate(() => { window.print = () => {}; });
+await page.mouse.click(700, 160);
+await page.keyboard.down('Control'); await page.keyboard.press('KeyP'); await page.keyboard.up('Control');
+await sleep(400);
+await page.click('.sheet .btn.primary'); await sleep(1500);
+await page.emulateMediaType('print');
+console.log(await page.evaluate(() => { const p = document.querySelector('.print-page'); const s = p?.querySelector('.slide'); const w = p?.firstElementChild; return { html: document.documentElement.className, page: p && [p.getBoundingClientRect().width, p.getBoundingClientRect().height], wrap: w && [w.getBoundingClientRect().width, w.getBoundingClientRect().height], slide: s && [s.getBoundingClientRect().width, s.getBoundingClientRect().height], style: document.querySelector('.print-root style')?.textContent }; }));
+await page.pdf({ path: out.replace('.png', '.pdf'), preferCSSPageSize: true, printBackground: true });
+await browser.close();

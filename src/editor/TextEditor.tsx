@@ -116,6 +116,8 @@ interface Props { el: SlideElement; body: TextBody; theme: Theme }
 
 export function TextEditor({ el, body, theme }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  // Captured per instance so StrictMode's double effect run doesn't lose the click position.
+  const caretRef = useRef(pendingCaret);
   const id = el.id;
   const inset = el.type === 'shape' ? textInset(el.shape) : undefined;
 
@@ -126,7 +128,7 @@ export function TextEditor({ el, body, theme }: Props) {
     n.focus({ preventScroll: true });
     try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* ignore */ }
     const sel = getSelection()!;
-    const caret = pendingCaret;
+    const caret = caretRef.current;
     pendingCaret = null;
     let placed = false;
     if (caret && caret.x === -1) {
@@ -136,14 +138,40 @@ export function TextEditor({ el, body, theme }: Props) {
       let r: Range | null = null;
       if (doc.caretRangeFromPoint) r = doc.caretRangeFromPoint(caret.x, caret.y);
       else if (doc.caretPositionFromPoint) { const p = doc.caretPositionFromPoint(caret.x, caret.y); if (p) { r = document.createRange(); r.setStart(p.offsetNode, p.offset); } }
+      // Clicked beside the text (e.g. left of centered text): snap to the nearest line of glyphs.
+      if (!r || !n.contains(r.startContainer) || r.startContainer.nodeType !== 3) {
+        const blocks = Array.from(n.querySelectorAll('p, li')).filter((b) => !b.querySelector('p, li'));
+        let best: { rect: DOMRect; el: Element } | null = null, bestD = Infinity;
+        for (const el of blocks) {
+          const rr = document.createRange(); rr.selectNodeContents(el);
+          for (const rect of Array.from(rr.getClientRects())) {
+            const dy = caret.y < rect.top ? rect.top - caret.y : caret.y > rect.bottom ? caret.y - rect.bottom : 0;
+            if (dy < bestD) { bestD = dy; best = { rect, el }; }
+          }
+        }
+        if (best) {
+          const x = Math.max(best.rect.left + 1, Math.min(best.rect.right - 1, caret.x));
+          const y = best.rect.top + best.rect.height / 2;
+          let r2: Range | null = null;
+          if (doc.caretRangeFromPoint) r2 = doc.caretRangeFromPoint(x, y);
+          else if (doc.caretPositionFromPoint) { const p = doc.caretPositionFromPoint(x, y); if (p) { r2 = document.createRange(); r2.setStart(p.offsetNode, p.offset); } }
+          if (r2 && n.contains(r2.startContainer)) r = r2;
+          else { r = document.createRange(); r.selectNodeContents(best.el); r.collapse(caret.x < best.rect.left + best.rect.width / 2); }
+        }
+      }
       if (r && n.contains(r.startContainer)) { sel.removeAllRanges(); sel.addRange(r); placed = true; }
     }
     if (!placed) {
       const r = document.createRange();
-      r.selectNodeContents(n);
-      // New default text gets fully selected so typing replaces it.
+      // New default text gets fully selected so typing replaces it; otherwise caret at the end of the last line.
       const txt = htmlToText(body.html).trim();
-      if (!(txt === 'Text' || txt === '')) r.collapse(false);
+      if (txt === 'Text' || txt === '') r.selectNodeContents(n);
+      else {
+        const blocks = n.querySelectorAll('p, li');
+        const last = blocks[blocks.length - 1] || n;
+        r.selectNodeContents(last);
+        r.collapse(false);
+      }
       sel.removeAllRanges(); sel.addRange(r);
     }
     emit();
@@ -212,6 +240,11 @@ export function TextEditor({ el, body, theme }: Props) {
     }
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); insertLinkAtSelection(); }
+    // Consistent B / I / U across browsers & platforms (not all map these natively).
+    if (mod && !e.altKey && !e.shiftKey) {
+      const k = e.code === 'KeyB' ? 'bold' : e.code === 'KeyI' ? 'italic' : e.code === 'KeyU' ? 'underline' : null;
+      if (k) { e.preventDefault(); execFormat(k); }
+    }
   };
 
   const onPaste = (e: React.ClipboardEvent) => {

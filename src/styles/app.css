@@ -348,7 +348,8 @@ a.btn { text-decoration: none; }
   html.printing, html.printing body { overflow: visible !important; height: auto !important; background: #fff !important; }
   html.printing #root, html.printing .sheet-backdrop, html.printing .toast { display: none !important; }
   html.printing .print-root { display: block; }
-  .print-page { page-break-after: always; break-after: page; overflow: hidden; display: flex; flex-direction: column; }
+  .print-page { page-break-after: always; break-after: page; overflow: hidden; display: flex; flex-direction: column; position: relative; }
+  .print-root .slide { contain: none !important; }
   .print-notes { padding: 0.3in 0.5in; font: 12pt/1.45 var(--font-ui); color: #000; white-space: pre-wrap; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

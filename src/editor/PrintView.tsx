@@ -56,7 +56,8 @@ export function PrintView({ onDone }: { onDone: () => void }) {
             return (
               <div key={s.id} className="print-page" style={{ width: `${pageW}in`, height: `${opts.notes ? pageH * 1.6 : pageH}in` }}>
                 <div style={{ width: deck.width * scale, height: deck.height * scale, position: 'relative', overflow: 'hidden' }}>
-                  <div style={{ position: 'absolute', left: 0, top: 0, transform: `scale(${scale})`, transformOrigin: '0 0' }}>
+                  {/* zoom (not transform) — Chrome's PDF path mis-scales transformed layers */}
+                  <div style={{ position: 'absolute', left: 0, top: 0, width: deck.width, height: deck.height, zoom: scale } as React.CSSProperties}>
                     <SlideView slide={s} theme={deck.theme} width={deck.width} height={deck.height} mode="thumb" hiddenIds={st.hidden}
                       slideNumber={deck.settings.showSlideNumbers ? deck.slides.indexOf(s) + 1 : undefined} />
                   </div>
