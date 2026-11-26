@@ -14,6 +14,7 @@ import { Overlay } from './Overlay';
 import { CropOverlay } from './CropOverlay';
 import { openContextMenu } from '../ui/Menu';
 import { elementMenu, canvasMenu } from './menus';
+import { useUI, GRID } from '../store/ui';
 
 const PAD = 56; // canvas margin around the slide (screen px)
 
@@ -34,6 +35,8 @@ export function Canvas() {
   const editingId = useEditor((s) => s.editingId);
   const cropId = useEditor((s) => s.cropId);
   const zoom = useEditor((s) => s.zoom);
+  const showGrid = useUI((s) => s.grid);
+  const snapGrid = useUI((s) => s.snapGrid);
   const W = deck.width, H = deck.height;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -245,6 +248,10 @@ export function Canvas() {
           const r = snapMove(u, tg, thr);
           sdx = shift && dx === 0 ? 0 : r.dx; sdy = shift && dy === 0 ? 0 : r.dy;
           gs = guidesFor({ ...u, x: u.x + sdx, y: u.y + sdy }, tg, 0.5);
+          if (snapGrid) {
+            if (!r.dx) sdx = Math.round(u.x / GRID) * GRID - u.x;
+            if (!r.dy) sdy = Math.round(u.y / GRID) * GRID - u.y;
+          }
         }
         updateElements(o.ids, (el) => { const b = o.orig.get(el.id)!; el.x = Math.round((b.x + dx + sdx) * 10) / 10; el.y = Math.round((b.y + dy + sdy) * 10) / 10; });
         setGuides(gs);
@@ -496,6 +503,7 @@ export function Canvas() {
               scale={scale}
               guides={guides}
               marquee={marquee}
+              grid={showGrid ? GRID : 0}
               onHandle={startHandle}
             />
           )}

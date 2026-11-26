@@ -1,3 +1,5 @@
+import { inertDiv } from '../model/util';
+
 // Operations on rich-text HTML used when formatting a whole text box
 // (not in edit mode): set a property for the box and strip conflicting
 // inline overrides so the change is visible everywhere.
@@ -27,8 +29,7 @@ export function stripInline(html: string, props: string[]): string {
   const css = new Set(props.flatMap((p) => PROP_CSS[p] || []));
   const tags = new Set(props.flatMap((p) => TAGS[p] || []));
   if (!css.size && !tags.size) return html;
-  const d = document.createElement('div');
-  d.innerHTML = html;
+  const d = inertDiv(html);
   d.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
     css.forEach((c) => el.style.removeProperty(c));
     if (!el.getAttribute('style')?.trim()) el.removeAttribute('style');
@@ -43,8 +44,7 @@ export function stripInline(html: string, props: string[]): string {
 
 /** Toggle list type for the whole body. */
 export function setListType(html: string, type: 'none' | 'ul' | 'ol'): string {
-  const d = document.createElement('div');
-  d.innerHTML = html;
+  const d = inertDiv(html);
   const paras: string[] = [];
   const collect = (n: Element) => {
     Array.from(n.children).forEach((c) => {

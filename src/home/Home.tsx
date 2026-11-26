@@ -5,7 +5,7 @@ import { navigate } from '../router';
 import { SlideThumb } from '../render/SlideView';
 import { THEMES } from '../model/themes';
 import { makeDeck, makeSlide } from '../model/defaults';
-import { sampleDeck } from '../model/sample';
+import { createShowcase } from '../model/sample';
 import { openFromComputer } from '../editor/actions';
 import { openContextMenu, openMenu, type MenuItem } from '../ui/Menu';
 import { confirmDialog, promptDialog } from '../ui/Dialog';
@@ -60,7 +60,7 @@ export function Home() {
     navigate(`/edit/${d.id}`);
   };
   const tour = async () => {
-    const d = sampleDeck();
+    const d = await createShowcase();
     await saveDoc(d);
     navigate(`/edit/${d.id}`);
   };
@@ -101,9 +101,9 @@ export function Home() {
           {docs === null ? null : (
             <div className="doc-grid">
               <button className="doc-card tour" onClick={tour}>
-                <div className="doc-thumb tour-thumb"><Sparkles size={28} /><span>Morph Tour</span></div>
-                <div className="doc-name">See what Morph can do</div>
-                <div className="doc-date">Opens a sample presentation</div>
+                <div className="doc-thumb tour-thumb"><Sparkles size={28} /><span>Powerprez Showcase</span></div>
+                <div className="doc-name">Showcase: Morph & more</div>
+                <div className="doc-date">Play it, then see how it’s made</div>
               </button>
               {filtered.map((m) => (
                 <div key={m.id} className="doc-card" onDoubleClick={() => navigate(`/edit/${m.id}`)} onClick={() => navigate(`/edit/${m.id}`)} onContextMenu={(e) => openContextMenu(e, docMenu(m))}>

@@ -147,6 +147,11 @@ export function TablePanel({ el }: { el: TableElement }) {
           <Row label="Fill">
             <ColorWell value={cell.fill || null} theme={theme} allowNone onNone={() => set((x) => { x.cells[cur[0]][cur[1]].fill = null; })} onChange={(c) => set((x) => { x.cells[cur[0]][cur[1]].fill = c; }, 'cellfill')} />
           </Row>
+          <Row>
+            <button className="btn" style={{ flex: 1 }} disabled={cur[1] + (cell.colSpan || 1) >= el.cols.length} onClick={() => set((x) => mergeCells(x, cur[0], cur[1], 'right'))}>Merge Right</button>
+            <button className="btn" style={{ flex: 1 }} disabled={cur[0] + (cell.rowSpan || 1) >= el.rows.length} onClick={() => set((x) => mergeCells(x, cur[0], cur[1], 'down'))}>Merge Down</button>
+          </Row>
+          {((cell.colSpan || 1) > 1 || (cell.rowSpan || 1) > 1) && <button className="btn" onClick={() => set((x) => unmergeCell(x, cur[0], cur[1]))}>Unmerge Cells</button>}
           <Row label="Vertical">
             <PopUp value={cell.vAlign || 'middle'} onChange={(v) => set((x) => { x.cells[cur[0]][cur[1]].vAlign = v; })} options={[{ value: 'top', label: 'Top' }, { value: 'middle', label: 'Middle' }, { value: 'bottom', label: 'Bottom' }]} />
           </Row>
@@ -154,6 +159,35 @@ export function TablePanel({ el }: { el: TableElement }) {
       )}
     </>
   );
+}
+
+function mergeCells(x: TableElement, r: number, c: number, dir: 'right' | 'down') {
+  const cell = x.cells[r][c];
+  const cs = cell.colSpan || 1, rs = cell.rowSpan || 1;
+  if (dir === 'right') {
+    const nc = c + cs;
+    const other = x.cells[r][nc];
+    if (!other || other.merged) return;
+    const ocs = other.colSpan || 1;
+    for (let rr = r; rr < r + rs; rr++) for (let cc = nc; cc < nc + ocs; cc++) { const t = x.cells[rr]?.[cc]; if (t) { if (rr === r && cc === nc && t.html.replace(/<[^>]+>/g, '').trim()) cell.html += t.html; t.merged = true; } }
+    cell.colSpan = cs + ocs;
+  } else {
+    const nr = r + rs;
+    const other = x.cells[nr]?.[c];
+    if (!other || other.merged) return;
+    const ors = other.rowSpan || 1;
+    for (let rr = nr; rr < nr + ors; rr++) for (let cc = c; cc < c + cs; cc++) { const t = x.cells[rr]?.[cc]; if (t) { if (rr === nr && cc === c && t.html.replace(/<[^>]+>/g, '').trim()) cell.html += t.html; t.merged = true; } }
+    cell.rowSpan = rs + ors;
+  }
+}
+
+function unmergeCell(x: TableElement, r: number, c: number) {
+  const cell = x.cells[r][c];
+  for (let rr = r; rr < r + (cell.rowSpan || 1); rr++) for (let cc = c; cc < c + (cell.colSpan || 1); cc++) {
+    const t = x.cells[rr]?.[cc];
+    if (t && (rr !== r || cc !== c)) { t.merged = false; if (!t.html) t.html = '<p><br></p>'; }
+  }
+  cell.colSpan = 1; cell.rowSpan = 1;
 }
 
 // ============================== Chart ==============================

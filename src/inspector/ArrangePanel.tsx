@@ -8,6 +8,7 @@ import { updateElements, useEditor } from '../store/editor';
 import { Section, Row, NumberField, Checkbox, PopUp } from '../ui/controls';
 import * as C from '../editor/commands';
 import { unionBox } from '../model/util';
+import { ObjectsList } from './ObjectsList';
 
 export function ArrangePanel({ els }: { els: SlideElement[] }) {
   const deck = useEditor((s) => s.deck)!;
@@ -88,6 +89,7 @@ export function ArrangePanel({ els }: { els: SlideElement[] }) {
         </Row>
       </Section>
       {!multi && <ObjectInfo el={e} />}
+      <ObjectsList />
     </>
   );
 }

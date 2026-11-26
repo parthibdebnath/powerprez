@@ -23,12 +23,12 @@ export function sanitizeHtml(html: string, opts: { keepStyles?: boolean } = {}):
   if (typeof DOMParser === 'undefined') return html;
   const keep = opts.keepStyles !== false;
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
-  const out = document.createElement('div');
+  const out = doc.createElement('div');
 
   const walk = (src: Node, dst: Node) => {
     src.childNodes.forEach((n) => {
       if (n.nodeType === Node.TEXT_NODE) {
-        dst.appendChild(document.createTextNode(n.textContent || ''));
+        dst.appendChild(doc.createTextNode(n.textContent || ''));
         return;
       }
       if (n.nodeType !== Node.ELEMENT_NODE) return;
@@ -41,7 +41,7 @@ export function sanitizeHtml(html: string, opts: { keepStyles?: boolean } = {}):
       }
       if (tag === 'DIV') tag = 'P';
       if (tag === 'FONT') tag = 'SPAN';
-      const c = document.createElement(tag.toLowerCase());
+      const c = doc.createElement(tag.toLowerCase());
       if (keep) {
         let st = cleanStyle(el.style, BLOCK.has(tag) || tag === 'P');
         if (el.tagName === 'FONT') {
@@ -61,21 +61,21 @@ export function sanitizeHtml(html: string, opts: { keepStyles?: boolean } = {}):
   walk(doc.body, out);
 
   // Ensure top-level content is wrapped in paragraphs / lists.
-  const fixed = document.createElement('div');
+  const fixed = doc.createElement('div');
   let para: HTMLElement | null = null;
   Array.from(out.childNodes).forEach((n) => {
     const isBlock = n.nodeType === 1 && /^(P|UL|OL)$/.test((n as HTMLElement).tagName);
     if (isBlock) { para = null; fixed.appendChild(n); }
     else if (n.nodeType === 1 && (n as HTMLElement).tagName === 'LI') {
-      const ul = document.createElement('ul'); ul.appendChild(n); fixed.appendChild(ul); para = null;
+      const ul = doc.createElement('ul'); ul.appendChild(n); fixed.appendChild(ul); para = null;
     } else {
-      if (!para) { para = document.createElement('p'); fixed.appendChild(para); }
+      if (!para) { para = doc.createElement('p'); fixed.appendChild(para); }
       para.appendChild(n);
     }
   });
   // Nested <p> inside <p> → flatten
   fixed.querySelectorAll('p p').forEach((p) => p.replaceWith(...Array.from(p.childNodes)));
-  fixed.querySelectorAll('p').forEach((p) => { if (!p.childNodes.length) p.appendChild(document.createElement('br')); });
+  fixed.querySelectorAll('p').forEach((p) => { if (!p.childNodes.length) p.appendChild(doc.createElement('br')); });
   return fixed.innerHTML || '<p><br></p>';
 }
 

@@ -26,7 +26,7 @@ export function textOf(e: SlideElement): string {
 function signature(e: SlideElement): string | null {
   switch (e.type) {
     case 'text': { const t = textOf(e); return t ? 'text:' + t : null; }
-    case 'shape': return `shape:${e.shape}:${textOf(e)}`;
+    case 'shape': { const t = textOf(e); return t ? `shape:${e.shape}:${t}` : null; }
     case 'image': return 'image:' + e.assetId;
     case 'media': return 'media:' + (e.assetId || e.url);
     case 'chart': return 'chart:' + e.chartType;
@@ -93,7 +93,15 @@ export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult
     for (const c of cand) if (!usedA.has(c.a.id) && !usedB.has(c.b.id)) take(c.a, c.b);
   };
   greedy(signature);
-  greedy(looseKey);
+  // Loose matching (same geometry, different content) only when unambiguous:
+  // exactly one unmatched candidate of that kind on each slide.
+  const count = (list: SlideElement[], used: Set<string>) => {
+    const m = new Map<string, number>();
+    for (const e of list) { if (used.has(e.id) || morphName(e)) continue; const k = looseKey(e); if (k) m.set(k, (m.get(k) || 0) + 1); }
+    return m;
+  };
+  const ca = count(A, usedA), cb = count(B, usedB);
+  greedy((e) => { const k = looseKey(e); return k && ca.get(k) === 1 && cb.get(k) === 1 ? k : null; });
 
   return {
     pairs,

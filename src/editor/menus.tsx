@@ -1,6 +1,6 @@
 import type { MenuItem } from '../ui/Menu';
 import { useEditor, undo, redo, selectedElements, currentSlide, select } from '../store/editor';
-import { useUI, setAppearance } from '../store/ui';
+import { useUI, setAppearance, setGrid } from '../store/ui';
 import * as C from './commands';
 import * as A from './actions';
 import { SHAPES, SHAPE_GROUPS } from '../model/shapes';
@@ -107,6 +107,8 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
           { label: 'Copy Style', shortcut: 'Mod+Alt+C', disabled: !hasSel(), action: C.copyStyle },
           { label: 'Paste Style', shortcut: 'Mod+Alt+V', disabled: !hasSel() || !C.hasStyleClip(), action: C.pasteStyle },
           'sep',
+          { label: 'Find & Replace…', shortcut: 'Mod+F', action: () => useUI.setState({ find: true }) },
+          'sep',
           { label: 'Select All', shortcut: 'Mod+A', action: C.selectAll },
           { label: 'Deselect All', shortcut: 'Mod+Shift+A', action: () => select([]) },
         ];
@@ -157,6 +159,8 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
         { label: 'Italic', shortcut: 'Mod+I', action: textCmd('italic') },
         { label: 'Underline', shortcut: 'Mod+U', action: textCmd('underline') },
         { label: 'Strikethrough', shortcut: 'Mod+Shift+X', action: textCmd('strikeThrough') },
+        { label: 'Superscript', shortcut: 'Mod+Shift+=', disabled: !getActiveEditor(), action: () => execFormat('superscript') },
+        { label: 'Subscript', shortcut: 'Mod+Alt+=', disabled: !getActiveEditor(), action: () => execFormat('subscript') },
         'sep',
         { label: 'Bigger', shortcut: 'Mod+Shift+.', action: () => fontSizeStep(1) },
         { label: 'Smaller', shortcut: 'Mod+Shift+,', action: () => fontSizeStep(-1) },
@@ -210,6 +214,9 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
           { label: 'Slide Navigator', checked: s.navigator, action: () => useEditor.setState({ navigator: !s.navigator }) },
           { label: 'Presenter Notes', checked: s.notes, shortcut: 'Mod+Alt+Shift+N', action: () => useEditor.setState({ notes: !s.notes }) },
           { label: 'Inspector', checked: !!s.inspector, shortcut: 'Mod+Alt+I', action: () => useEditor.setState({ inspector: s.inspector ? null : 'format' }) },
+          'sep',
+          { label: 'Show Grid', checked: useUI.getState().grid, shortcut: "Mod+'", action: () => setGrid('grid', !useUI.getState().grid) },
+          { label: 'Snap to Grid', checked: useUI.getState().snapGrid, action: () => setGrid('snapGrid', !useUI.getState().snapGrid) },
           'sep',
           { label: 'Zoom In', shortcut: 'Mod+=', action: () => A.zoomBy(1.25) },
           { label: 'Zoom Out', shortcut: 'Mod+-', action: () => A.zoomBy(0.8) },

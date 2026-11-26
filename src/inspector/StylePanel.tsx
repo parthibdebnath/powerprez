@@ -10,6 +10,7 @@ import { SlideThumb } from '../render/SlideView';
 import { makeSlide } from '../model/defaults';
 import { useMemo } from 'react';
 import { resolveColor } from '../model/util';
+import { ObjectsList } from './ObjectsList';
 
 const ids = (els: SlideElement[]) => els.map((e) => e.id);
 
@@ -133,6 +134,7 @@ export function SlidePanel() {
         <Checkbox checked={!!slide.hidden} onChange={() => C.toggleSlideHidden([slide.id])} label="Skip slide during slideshow" />
         <Row label="Numbers"><Segmented<string> size="small" value={deck.settings.showSlideNumbers ? 'on' : 'off'} options={[{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }]} onChange={(v) => C.setDeckSetting('showSlideNumbers', v === 'on')} /></Row>
       </Section>
+      <ObjectsList />
     </>
   );
 }

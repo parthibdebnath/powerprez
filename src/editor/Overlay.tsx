@@ -11,6 +11,7 @@ interface Props {
   scale: number;
   guides: Guide[];
   marquee: Box | null;
+  grid?: number;
   onHandle: (kind: 'resize' | 'rotate' | 'line1' | 'line2' | 'adj', e: React.PointerEvent, h?: Handle) => void;
 }
 
@@ -38,11 +39,12 @@ function Handles({ w, h, rot, onHandle, small }: { w: number; h: number; rot: nu
   );
 }
 
-export const Overlay = memo(function Overlay({ selected, editing, scale: s, guides, marquee, onHandle }: Props) {
+export const Overlay = memo(function Overlay({ selected, editing, scale: s, guides, marquee, onHandle, grid }: Props) {
   const single = selected.length === 1 ? selected[0] : null;
   const multiBox = selected.length > 1 ? unionBox(selected) : null;
   return (
     <div className="overlay">
+      {grid ? <div className="grid-overlay" style={{ backgroundSize: `${grid * s}px ${grid * s}px` }} /> : null}
       {/* outlines */}
       {selected.map((el) => {
         if (el.type === 'line') return null;

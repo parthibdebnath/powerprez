@@ -10,7 +10,7 @@ const CODE_KEY: Record<string, string> = {
   Period: '.', Comma: ',', BracketRight: ']', BracketLeft: '[', Equal: '=', Minus: '-', Slash: '/', Backquote: '`',
   Enter: 'Enter', NumpadEnter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Escape: 'Escape', Tab: 'Tab', Space: 'Space',
   ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', PageUp: 'PageUp', PageDown: 'PageDown',
-  NumpadAdd: '=', NumpadSubtract: '-',
+  NumpadAdd: '=', NumpadSubtract: '-', Quote: "'",
 };
 
 export function comboOf(e: KeyboardEvent): string {
@@ -61,7 +61,7 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
   // Shortcuts that also work while editing text
   const map = new Map<string, () => void>();
   for (const m of menuBar()) collect(m.items(), map);
-  const textSafe = new Set(['Mod+S', 'Mod+Shift+S', 'Mod+O', 'Mod+P', 'Mod+Enter', 'Mod+Shift+Enter', 'Mod+Alt+Enter', 'Mod+Shift+.', 'Mod+Shift+,', 'Mod+=', 'Mod+-', 'Mod+0', 'Mod+Shift+N', 'Mod+/', 'Mod+Shift+7', 'Mod+Shift+8', 'Mod+Shift+X', 'Mod+K', 'Mod+Alt+I']);
+  const textSafe = new Set(['Mod+S', 'Mod+Shift+S', 'Mod+O', 'Mod+P', 'Mod+Enter', 'Mod+Shift+Enter', 'Mod+Alt+Enter', 'Mod+Shift+.', 'Mod+Shift+,', 'Mod+=', 'Mod+-', 'Mod+0', 'Mod+Shift+N', 'Mod+/', 'Mod+Shift+7', 'Mod+Shift+8', 'Mod+Shift+X', 'Mod+K', 'Mod+Alt+I', 'Mod+F', 'Mod+Shift+=', 'Mod+Alt+=']);
   // Let native text editing handle these while typing
   const nativeWhileTyping = new Set(['Mod+Z', 'Mod+Shift+Z', 'Mod+X', 'Mod+C', 'Mod+V', 'Mod+A', 'Mod+B', 'Mod+I', 'Mod+U', 'Mod+Shift+A']);
 

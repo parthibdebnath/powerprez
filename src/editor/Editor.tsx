@@ -16,6 +16,7 @@ import { ShareSheet } from './ShareSheet';
 import { PrintView } from './PrintView';
 import { ShortcutsSheet } from './ShortcutsSheet';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
+import { FindSheet } from './FindSheet';
 
 // ---------------- Autosave (IndexedDB) ----------------
 
@@ -111,6 +112,7 @@ export function Editor() {
   const share = useUI((s) => s.share);
   const printing = useUI((s) => s.printing);
   const shortcuts = useUI((s) => s.shortcuts);
+  const find = useUI((s) => s.find);
   useAutosave();
 
   useEffect(() => {
@@ -142,6 +144,7 @@ export function Editor() {
       {playing && <ErrorBoundary label="slideshow"><Slideshow start={playing.start} presenter={playing.presenter} onExit={() => useUI.setState({ playing: null })} /></ErrorBoundary>}
       {share && <ShareSheet onClose={() => useUI.setState({ share: false })} />}
       {printing && <PrintView onDone={() => useUI.setState({ printing: false })} />}
+      {find && <FindSheet onClose={() => useUI.setState({ find: false })} />}
       {shortcuts && <ShortcutsSheet onClose={() => useUI.setState({ shortcuts: false })} />}
     </div>
   );

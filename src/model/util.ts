@@ -206,9 +206,18 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
+/** A detached element in an inert document: parsing never runs scripts or loads images. */
+let inertDoc: Document | null = null;
+export function inertDiv(html: string): HTMLDivElement {
+  inertDoc ||= document.implementation.createHTMLDocument('');
+  const d = inertDoc.createElement('div');
+  d.innerHTML = html;
+  return d;
+}
+
 export function htmlToText(html: string): string {
   if (typeof document === 'undefined') return html.replace(/<[^>]+>/g, '');
-  const d = document.createElement('div');
+  const d = inertDiv('');
   d.innerHTML = html.replace(/<\/(p|div|li)>/gi, '</$1>\n').replace(/<br\s*\/?>/gi, '\n');
   return (d.textContent || '').replace(/\n+$/, '');
 }
