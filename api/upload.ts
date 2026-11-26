@@ -1,5 +1,5 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
-import { ID_RE, checkOwner, checkSecret } from './_shared';
+import { ID_RE, checkOwner, checkSecret } from './_shared.js';
 
 // Issues short-lived client-upload tokens for publishing a deck.
 // Paths are restricted to decks/<id>/deck.json and decks/<id>/assets/<assetId>.

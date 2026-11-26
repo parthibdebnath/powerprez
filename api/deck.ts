@@ -1,5 +1,5 @@
 import { head } from '@vercel/blob';
-import { ID_RE } from './_shared';
+import { ID_RE } from './_shared.js';
 
 // GET /api/deck?id=<publishedId> → the published deck JSON (edge-cached briefly).
 export async function GET(request: Request): Promise<Response> {
