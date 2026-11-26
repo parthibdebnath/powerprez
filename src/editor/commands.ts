@@ -108,6 +108,9 @@ export async function insertImageFiles(files: File[], at?: { x: number; y: numbe
   const imgs = files.filter((f) => f.type.startsWith('image/'));
   const media = files.filter((f) => f.type.startsWith('video/') || f.type.startsWith('audio/'));
   const els: SlideElement[] = [];
+  // Big photos take a moment to decode/downscale — tell the user something is happening.
+  const slow = setTimeout(() => toast(files.length > 1 ? `Importing ${files.length} files…` : `Importing “${files[0]?.name ?? 'file'}”…`), 350);
+  try {
   for (const f of imgs) {
     try {
       const a = await importImage(f, f.name);
@@ -129,6 +132,9 @@ export async function insertImageFiles(files: File[], at?: { x: number; y: numbe
     const size = kind === 'video' ? fitSize(a.width || 1280, a.height || 720, 0.6) : { w: 600, h: 96 };
     const el = makeMedia(kind, { assetId: a.id, name: f.name.replace(/\.[^.]+$/, ''), ...size });
     els.push(cascade(centered(el)));
+  }
+  } finally {
+    clearTimeout(slow);
   }
   if (els.length) {
     // Replace a selected media placeholder with the first image.

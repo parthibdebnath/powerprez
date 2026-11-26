@@ -1,0 +1,79 @@
+# Powerprez
+
+A fast, Keynote-styled presentation editor for the web, built around a true **Morph** transition. It runs smoothly on low-end computers with no GPU, works offline once loaded, and can publish a deck as a link anyone can open.
+
+## Highlights
+
+- **Morph.** Duplicate a slide, change it, and choose Morph.
+  - Objects are matched by identity, by `!!name`, or by content.
+  - Position, size, rotation, flips, fill colours and gradients, borders, shadows, opacity, corner radius, image crop and chart data all animate.
+  - A shape can morph into a different shape type.
+  - Text can morph by **Objects**, **Words** or **Characters**.
+- **Editor.**
+  - 40 shapes, text boxes and lines or arrows.
+  - Images: crop, masks, filters and replace.
+  - Video and audio files, YouTube and Vimeo links, tables with merged cells, and 8 chart types.
+  - Groups, align and distribute, smart guides, grid, lock and hide, an objects list, format painter and Find & Replace.
+  - Undo and redo, and copy/paste between decks and slides.
+- **Slides.** 10 layouts, 12 themes with editable theme colours and fonts, backgrounds (colour, gradient or image), skipped slides and speaker notes.
+- **Motion.** 17 transitions plus Morph. Builds cover 16 entrance, 13 exit and 10 emphasis effects, plus motion paths. They can run on click, with the previous build or after it, with delay, duration, repeat and easing.
+- **Presenting.** Full-screen slideshow with:
+  - presenter view, showing current and next slide, notes, a timer and a separate audience window
+  - laser pointer, black or white screen, and a slide grid
+  - auto-advance and loop
+- **Files.** Autosave in the browser (IndexedDB), save and open `.pprez` files, export to PDF, and publish a share link through Vercel Blob.
+
+## Develop
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # unit tests (vitest)
+npm run build      # typecheck + production build in dist/
+```
+
+Node 18 or newer works locally. Vercel builds with Node 24.
+
+## Deploy to Vercel
+
+1. Import the repository in Vercel, or run `npm i -g vercel` and then `vercel` in this folder. The framework is detected as Vite.
+2. To enable **publishing**, go to Storage → Create → **Blob** and connect the store to the project. This sets `BLOB_READ_WRITE_TOKEN`. Then redeploy.
+3. Optionally set `PUBLISH_PASSWORD` so that only people who know it can publish.
+
+Shared links have the form `https://<your-app>/p/<id>`. Only the browser that first published a deck holds its private edit key, so only that browser can republish over the same link.
+
+## Architecture
+
+| Path | Purpose |
+|---|---|
+| `src/model` | Document types, themes, layouts, shape geometry, the showcase deck |
+| `src/render` | One DOM/SVG renderer shared by the editor, thumbnails, player, PDF export and Morph |
+| `src/engine` | Morph matching and interpolation (`MorphStage`), transitions, builds, easing |
+| `src/present` | Player (persistent layers, pre-armed Morph), slideshow and presenter view |
+| `src/editor` | Canvas tools, text and table editing, commands, menus, shortcuts |
+| `src/inspector` | Format, Animate and Document panels |
+| `src/io` | IndexedDB (incremental per-slide autosave), `.pprez` zip files, image import, publishing |
+| `api/` | Vercel functions: client-upload tokens, published-deck fetch, status |
+
+### Performance choices
+
+- Morph frames update the DOM directly from a single `requestAnimationFrame` clock. React does no per-frame work, apart from charts and lines.
+- Timing comes from the clock, so a slow machine drops frames rather than slowing the animation down.
+- The next slide is always pre-rendered, and the Morph stage is pre-built while idle, so the click itself does almost nothing.
+- Navigator thumbnails mount only near the viewport, as low-priority React transitions.
+- Autosave writes only the slides that changed.
+- Imported photos are downscaled to a maximum edge of 3200 px.
+- Blur effects are switched off on low-memory devices.
+
+## Quality checks (`scripts/`)
+
+These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` (port 5173) and/or `npx vite preview` (port 4173) first.
+
+| Script | What it checks |
+|---|---|
+| `perf.mjs [throttle]` | Live slideshow frame times under CPU throttling with the GPU disabled |
+| `stress.mjs 300x40 [throttle]` | Editor on a 300-slide deck with 40 objects per slide: load, switching, drag, typing, autosave, memory |
+| `stress-play.mjs` | Morph with 40 objects per slide at 6× CPU throttle |
+| `fuzz.mjs [ops] [seed]` | Thousands of random editor operations, checking document invariants |
+| `fuzz-ui.mjs` / `fuzz-play.mjs` | Random real clicks across the UI, and random slideshow key presses mid-transition |
+| `e2e.mjs`, `qa.mjs`, `media.mjs`, `offline.mjs`, `showcase.mjs` | Scripted user flows with screenshots |
