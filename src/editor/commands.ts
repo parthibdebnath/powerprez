@@ -22,8 +22,23 @@ const deck = () => S().deck!;
 // Insert
 // ============================================================================
 
+function allIds(els: readonly SlideElement[], out = new Set<string>()): Set<string> {
+  for (const e of els) { out.add(e.id); if (e.type === 'group') allIds(e.children, out); }
+  return out;
+}
+
 export function insertElements(els: SlideElement[], opts: { select?: boolean; slideId?: ID } = {}) {
   const slideId = opts.slideId ?? S().slideId;
+  // Element ids must be unique per slide (including inside groups); re-id any clash.
+  const target = findSlide(S().deck!, slideId);
+  const taken = allIds(target?.elements ?? []);
+  els = els.map((e) => {
+    const ids = allIds([e]);
+    const clash = [...ids].some((id) => taken.has(id));
+    const out = clash ? cloneWithNewIds(e) : e;
+    allIds([out], taken);
+    return out;
+  });
   update((d) => {
     const s = findSlide(d, slideId);
     if (s) s.elements.push(...(els as Draft<SlideElement>[]));
@@ -586,15 +601,21 @@ export function applyLayout(layoutId: string) {
   updateSlide((s) => {
     // Keep content of placeholders that exist in both; add new placeholders; keep non-placeholder content.
     const keep = s.elements.filter((e) => !e.placeholder);
-    const byRole = new Map(s.elements.filter((e) => e.placeholder).map((e) => [e.placeholder, e]));
+    // Queue of existing placeholders per role, in order (two-column layouts have two bodies).
+    const byRole = new Map<string, SlideElement[]>();
+    for (const e of s.elements) if (e.placeholder) (byRole.get(e.placeholder) || byRole.set(e.placeholder, []).get(e.placeholder)!).push(e as SlideElement);
     const next: SlideElement[] = [];
     for (const f of fresh.elements) {
-      const old = f.placeholder ? byRole.get(f.placeholder) : undefined;
-      if (old && (old.type === 'text') && f.type === 'text') next.push({ ...f, id: old.id, text: { ...f.text, html: old.text.html } });
+      const old = f.placeholder ? byRole.get(f.placeholder)?.shift() : undefined;
+      if (old && old.type === 'text' && f.type === 'text') next.push({ ...f, id: old.id, text: { ...f.text, html: old.text.html } });
+      else if (old && old.type !== 'text') next.push(old); // e.g. a replaced photo placeholder: keep it
       else next.push(f);
-      if (f.placeholder) byRole.delete(f.placeholder);
     }
+    // Leftover placeholders with real content are kept rather than silently deleted.
+    for (const rest of byRole.values()) for (const e of rest) if (e.type !== 'text' || e.text.html.replace(/<[^>]+>/g, '').trim()) next.push(e);
     s.elements = [...next, ...(keep as SlideElement[])] as Draft<SlideElement>[];
+    const ids = new Set(s.elements.map((e) => e.id));
+    s.animations = s.animations.filter((a) => ids.has(a.elementId));
     s.layout = layoutId;
   });
 }

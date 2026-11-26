@@ -105,6 +105,11 @@ function PreviewOverlay() {
 
 // ---------------- Shell ----------------
 
+// Test hook (dev + automated QA only).
+if (import.meta.env.DEV || new URLSearchParams(location.search).has('qa')) {
+  import('./commands').then((C) => import('../store/editor').then((E) => { (window as unknown as Record<string, unknown>).__pp = { C, E }; }));
+}
+
 export function Editor() {
   const navigator = useEditor((s) => s.navigator);
   const notes = useEditor((s) => s.notes);

@@ -14,7 +14,7 @@ export function fillCss(f: Fill | null | undefined, theme: Theme): CSSProperties
   if (!f) return {};
   switch (f.type) {
     case 'none': return {};
-    case 'solid': return { background: resolveColor(f.color, theme) };
+    case 'solid': return { backgroundColor: resolveColor(f.color, theme), backgroundImage: 'none' };
     case 'gradient': return { backgroundImage: gradientCss(f, theme) };
     case 'image': {
       const url = assetUrlSync(f.assetId);

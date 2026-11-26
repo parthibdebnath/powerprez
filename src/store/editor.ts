@@ -91,12 +91,38 @@ export function endGesture() {
 export function inGesture() { return !!gesture; }
 
 /** Apply an immer recipe to the deck, recording undo history. */
+/** Keep slide id / selection / editing pointing at things that still exist. */
+function reconcile(next: Deck) {
+  const s = get();
+  const patch: Partial<EditorState> = {};
+  let slide = next.slides.find((x) => x.id === s.slideId);
+  if (!slide) {
+    const oldIdx = s.deck ? s.deck.slides.findIndex((x) => x.id === s.slideId) : 0;
+    slide = next.slides[Math.max(0, Math.min(oldIdx, next.slides.length - 1))];
+    patch.slideId = slide?.id ?? '';
+    patch.slideSelection = slide ? [slide.id] : [];
+  }
+  if (slide && (s.selection.length || s.editingId || s.cropId || s.selectedAnimId)) {
+    const ids = new Set(slide.elements.map((e) => e.id));
+    const sel = s.selection.filter((id) => ids.has(id));
+    if (sel.length !== s.selection.length) patch.selection = sel;
+    if (s.editingId && !ids.has(s.editingId.split(':')[0])) patch.editingId = null;
+    if (s.cropId && !ids.has(s.cropId)) patch.cropId = null;
+    if (s.selectedAnimId && !slide.animations.some((a) => a.id === s.selectedAnimId)) patch.selectedAnimId = null;
+  }
+  const ss = s.slideSelection.filter((id) => next.slides.some((x) => x.id === id));
+  if (ss.length !== s.slideSelection.length) patch.slideSelection = ss.length ? ss : slide ? [slide.id] : [];
+  return patch;
+}
+
 export function update(recipe: (d: Draft<Deck>) => void, opts: { key?: string; history?: boolean } = {}) {
   const s = get();
   if (!s.deck) return;
   const next = produce(s.deck, recipe);
   if (next === s.deck) return;
   next.updatedAt = Date.now();
+  const fix = reconcile(next);
+  if (Object.keys(fix).length) set(fix);
   if (gesture || opts.history === false) {
     set({ deck: next, saveState: 'unsaved' });
     return;
@@ -122,6 +148,8 @@ export function undo() {
     slideId: prev.deck.slides.some((x) => x.id === prev.slideId) ? prev.slideId : prev.deck.slides[0].id,
     selection: prev.selection, editingId: null, saveState: 'unsaved',
   });
+  const fix = reconcile(prev.deck);
+  if (Object.keys(fix).length) set(fix);
 }
 
 export function redo() {
@@ -134,6 +162,8 @@ export function redo() {
     slideId: nx.deck.slides.some((x) => x.id === nx.slideId) ? nx.slideId : nx.deck.slides[0].id,
     selection: nx.selection, editingId: null, saveState: 'unsaved',
   });
+  const fix = reconcile(nx.deck);
+  if (Object.keys(fix).length) set(fix);
 }
 
 export function loadDeck(deck: Deck, docId: string) {

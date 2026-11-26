@@ -18,7 +18,7 @@ export function slideBackground(slide: Pick<Slide, 'background'>, theme: Theme):
 export const SlideBackground = memo(function SlideBackground({ fill, theme }: { fill: Fill; theme: Theme }) {
   useAssetsVersion();
   const base = resolveColor(theme.colors.bg, theme);
-  return <div className="slide-bg" style={{ position: 'absolute', inset: 0, background: base, ...fillCss(fill, theme) }} />;
+  return <div className="slide-bg" style={{ position: 'absolute', inset: 0, backgroundColor: base, ...fillCss(fill, theme) }} />;
 });
 
 interface Props {
