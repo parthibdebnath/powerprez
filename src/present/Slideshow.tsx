@@ -96,6 +96,10 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   const chan = useRef<BroadcastChannel | null>(null);
   const audience = useRef<Window | null>(null);
   const [presenterMode, setPresenterMode] = useState(!!presenter);
+  const manualFs = useRef(false);
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
+  const toggleFs = () => { manualFs.current = true; if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); };
 
   useEffect(() => {
     let alive = true;
@@ -106,12 +110,20 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
 
   // Fullscreen (audience view) — presenter mode stays windowed.
   useEffect(() => {
-    if (!presenterMode && ref.current && !document.fullscreenElement) ref.current.requestFullscreen?.().catch(() => {});
-    const onFs = () => setFs(!!document.fullscreenElement);
+    // Usually already full screen (requested synchronously by the Play action).
+    if (!presenterMode && !document.fullscreenElement && navigator.userActivation?.isActive) document.documentElement.requestFullscreen?.().catch(() => {});
+    const onFs = () => {
+      const now = !!document.fullscreenElement;
+      setFs(now);
+      // Esc in full screen is swallowed by the browser: treat leaving full screen as "end show",
+      // unless the presenter toggled it on purpose (F / button).
+      if (!now && !manualFs.current && !presenterMode) onExitRef.current();
+      manualFs.current = false;
+    };
     document.addEventListener('fullscreenchange', onFs);
     return () => {
       document.removeEventListener('fullscreenchange', onFs);
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (document.fullscreenElement) { manualFs.current = true; document.exitFullscreen().catch(() => {}); }
     };
   }, [presenterMode]);
 
@@ -143,7 +155,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       if (e.metaKey || e.ctrlKey) return;
       if (e.key === 'g' || e.key === 'G' || e.key === '-') { setGrid((g) => !g); e.stopImmediatePropagation(); }
       else if (e.key === 'l' || e.key === 'L') setLaser((x) => !x);
-      else if (e.key === 'f' || e.key === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else ref.current?.requestFullscreen?.(); }
+      else if (e.key === 'f' || e.key === 'F') toggleFs();
       else if (presenterMode) {
         const keyNext = ['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter', 'n', 'N'];
         const keyPrev = ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p', 'P'];
@@ -186,7 +198,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
         <span className="pc-sep" />
         <button title="All slides (G)" onClick={() => setGrid(true)}><Grid3x3 size={16} /></button>
         <button title="Laser pointer (L)" className={laser ? 'on' : ''} onClick={() => setLaser(!laser)}><span className="pc-laser" /></button>
-        <button title={fs ? 'Exit full screen (F)' : 'Full screen (F)'} onClick={() => (document.fullscreenElement ? document.exitFullscreen() : ref.current?.requestFullscreen?.())}>{fs ? <Minimize size={16} /> : <Maximize size={16} />}</button>
+        <button title={fs ? 'Exit full screen (F)' : 'Full screen (F)'} onClick={toggleFs}>{fs ? <Minimize size={16} /> : <Maximize size={16} />}</button>
         <button title="End slideshow (Esc)" onClick={onExit}><X size={17} /></button>
       </div>
       <Laser on={laser} />

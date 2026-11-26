@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { Plus, EyeOff, Sparkles, Blend } from 'lucide-react';
 import type { Slide, Theme } from '../model/types';
 import { useEditor, setSlide } from '../store/editor';
@@ -8,6 +8,32 @@ import { slideMenu, layoutSubmenu } from './menus';
 import * as C from './commands';
 
 const THUMB_W = 164;
+
+// Thumbnails are mounted only near the viewport: a 500-slide deck keeps a few
+// dozen live thumbnails instead of tens of thousands of DOM nodes.
+let io: IntersectionObserver | null = null;
+const ioCbs = new Map<Element, (v: boolean) => void>();
+function observe(el: Element, root: Element | null, cb: (v: boolean) => void) {
+  if (!io || (io.root !== root)) {
+    io?.disconnect();
+    io = new IntersectionObserver((entries) => entries.forEach((en) => ioCbs.get(en.target)?.(en.isIntersecting)), { root, rootMargin: '600px 0px' });
+    ioCbs.forEach((_, k) => io!.observe(k));
+  }
+  ioCbs.set(el, cb);
+  io.observe(el);
+  return () => { ioCbs.delete(el); io?.unobserve(el); };
+}
+
+const LazyThumb = memo(function LazyThumb({ slide, theme, W, H }: { slide: Slide; theme: Theme; W: number; H: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [vis, setVis] = useState(false);
+  useEffect(() => observe(ref.current!, ref.current!.closest('.nav-list'), (v) => startTransition(() => setVis(v))), []);
+  return (
+    <div ref={ref} style={{ width: THUMB_W, height: (H / W) * THUMB_W }}>
+      {vis ? <SlideThumb slide={slide} theme={theme} width={W} height={H} boxWidth={THUMB_W} /> : <div style={{ width: '100%', height: '100%', background: theme.colors.bg }} />}
+    </div>
+  );
+});
 
 const Item = memo(function Item({ slide, index, theme, W, H, active, selected, onDown, dropBefore, dropAfter }: {
   slide: Slide; index: number; theme: Theme; W: number; H: number; active: boolean; selected: boolean;
@@ -28,7 +54,7 @@ const Item = memo(function Item({ slide, index, theme, W, H, active, selected, o
         {slide.hidden && <span className="nav-badge" title="Skipped"><EyeOff size={10} strokeWidth={2.4} /></span>}
       </div>
       <div className="nav-thumb">
-        <SlideThumb slide={slide} theme={theme} width={W} height={H} boxWidth={THUMB_W} />
+        <LazyThumb slide={slide} theme={theme} W={W} H={H} />
       </div>
       {dropAfter && <div className="nav-drop after" />}
     </div>
@@ -36,7 +62,9 @@ const Item = memo(function Item({ slide, index, theme, W, H, active, selected, o
 });
 
 export function Navigator() {
-  const deck = useEditor((s) => s.deck)!;
+  const liveDeck = useEditor((s) => s.deck)!;
+  // Thumbnails trail edits at low priority so typing / dragging never waits on them.
+  const deck = useDeferredValue(liveDeck);
   const slideId = useEditor((s) => s.slideId);
   const slideSel = useEditor((s) => s.slideSelection);
   const listRef = useRef<HTMLDivElement>(null);
@@ -49,7 +77,7 @@ export function Navigator() {
     el?.scrollIntoView({ block: 'nearest' });
   }, [slideId]);
 
-  const onDown = (e: React.PointerEvent, id: string) => {
+  const onDownImpl = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0) return;
     const st = useEditor.getState();
     const ids = deck.slides.map((s) => s.id);
@@ -72,6 +100,10 @@ export function Navigator() {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     listRef.current?.focus({ preventScroll: true });
   };
+
+  const downRef = useRef(onDownImpl);
+  downRef.current = onDownImpl;
+  const onDown = useCallback((e: React.PointerEvent, id: string) => downRef.current(e, id), []);
 
   const indexAt = (y: number): number => {
     const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.nav-item') ?? []);

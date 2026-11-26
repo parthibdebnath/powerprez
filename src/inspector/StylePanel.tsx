@@ -131,7 +131,7 @@ export function SlidePanel() {
       </Section>
       <Section title="Appearance">
         <Checkbox checked={!!slide.hidden} onChange={() => C.toggleSlideHidden([slide.id])} label="Skip slide during slideshow" />
-        <Row label="Slide Number"><Segmented<string> size="small" value={deck.settings.showSlideNumbers ? 'on' : 'off'} options={[{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }]} onChange={(v) => C.setDeckSetting('showSlideNumbers', v === 'on')} /></Row>
+        <Row label="Numbers"><Segmented<string> size="small" value={deck.settings.showSlideNumbers ? 'on' : 'off'} options={[{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }]} onChange={(v) => C.setDeckSetting('showSlideNumbers', v === 'on')} /></Row>
       </Section>
     </>
   );

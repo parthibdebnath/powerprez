@@ -3,6 +3,7 @@ import { sampleDeck } from './model/sample';
 import { Player } from './present/Player';
 import { MorphStage } from './engine/MorphStage';
 import { SlideView } from './render/SlideView';
+import type { Deck } from './model/types';
 
 // Engine test harness:
 //   /__test                       → play the sample deck
@@ -11,6 +12,21 @@ import { SlideView } from './render/SlideView';
 export default function TestPage() {
   const deck = useMemo(() => sampleDeck(), []);
   const q = new URLSearchParams(location.search);
+  const stress = q.get('stress');
+  if (stress) {
+    const [n, per] = stress.split('x').map(Number);
+    import('./model/stress').then(async ({ stressDeck }) => {
+      const { saveDoc } = await import('./io/db');
+      const t0 = performance.now();
+      const d = stressDeck(n || 300, per || 40);
+      await saveDoc(d);
+      console.log('stress deck saved in', Math.round(performance.now() - t0), 'ms');
+      location.href = q.get('play') ? `/__test?playdoc=${d.id}` : `/edit/${d.id}`;
+    });
+    return null;
+  }
+  const playdoc = q.get('playdoc');
+  if (playdoc) return <PlayDoc id={playdoc} />;
   const morphFrom = q.get('morph');
   const still = q.get('slide');
   if (morphFrom != null) return <FrozenMorph deck={deck} to={Number(morphFrom)} p={Number(q.get('p') ?? 0.5)} />;
@@ -18,6 +34,13 @@ export default function TestPage() {
     const s = deck.slides[Number(still)];
     return <Fit w={deck.width} h={deck.height}><SlideView slide={s} theme={deck.theme} width={deck.width} height={deck.height} mode="present" /></Fit>;
   }
+  return <div style={{ position: 'fixed', inset: 0 }}><Player deck={deck} /></div>;
+}
+
+function PlayDoc({ id }: { id: string }) {
+  const [deck, setDeck] = useState<Deck | null>(null);
+  useLayoutEffect(() => { import('./io/db').then(({ loadDoc }) => loadDoc(id).then((d) => setDeck(d ?? null))); }, [id]);
+  if (!deck) return null;
   return <div style={{ position: 'fixed', inset: 0 }}><Player deck={deck} /></div>;
 }
 

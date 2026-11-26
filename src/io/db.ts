@@ -24,12 +24,13 @@ let dbp: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open('powerprez', 1);
+    const req = indexedDB.open('powerprez', 2);
     req.onupgradeneeded = () => {
       const d = req.result;
       if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs');
       if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
       if (!d.objectStoreNames.contains('assets')) d.createObjectStore('assets');
+      if (!d.objectStoreNames.contains('slides')) d.createObjectStore('slides');
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -63,10 +64,57 @@ export function metaFor(deck: Deck, publishedId?: string | null): DocMeta {
   };
 }
 
+// Slides are stored individually ("docId/slideId") and only slides whose object
+// identity changed since the last save are written — immer's structural sharing
+// makes an autosave after a small edit O(edited slides), not O(deck).
+const savedSlides = new Map<string, Map<string, Slide>>();
+const slideKey = (docId: string, slideId: string) => `${docId}/${slideId}`;
+const docRange = (docId: string) => IDBKeyRange.bound(`${docId}/`, `${docId}/\uffff`);
+
+interface DocHead extends Omit<Deck, 'slides'> { slideIds?: string[]; slides?: Slide[] }
+
 export async function saveDoc(deck: Deck): Promise<void> {
-  const prev = await idb.get<DocMeta>('meta', deck.id).catch(() => undefined);
-  await idb.put('docs', deck.id, deck);
-  await idb.put('meta', deck.id, metaFor(deck, prev?.publishedId));
+  const d = await db();
+  const prevMeta = await idb.get<DocMeta>('meta', deck.id).catch(() => undefined);
+  const known = savedSlides.get(deck.id);
+  const next = new Map<string, Slide>();
+  await new Promise<void>((resolve, reject) => {
+    const t = d.transaction(['docs', 'slides', 'meta'], 'readwrite');
+    const ss = t.objectStore('slides');
+    if (!known) ss.delete(docRange(deck.id)); // unknown history: start clean
+    for (const sl of deck.slides) {
+      if (!known || known.get(sl.id) !== sl) ss.put(sl, slideKey(deck.id, sl.id));
+      next.set(sl.id, sl);
+    }
+    if (known) for (const id of known.keys()) if (!next.has(id)) ss.delete(slideKey(deck.id, id));
+    const head: DocHead = { ...deck, slides: undefined, slideIds: deck.slides.map((x) => x.id) };
+    delete head.slides;
+    t.objectStore('docs').put(head, deck.id);
+    t.objectStore('meta').put(metaFor(deck, prevMeta?.publishedId), deck.id);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+  savedSlides.set(deck.id, next);
+}
+
+export async function loadDoc(id: string): Promise<Deck | undefined> {
+  const head = await idb.get<DocHead>('docs', id);
+  if (!head) return undefined;
+  if (head.slides) return head as Deck; // legacy single-record format
+  const d = await db();
+  const slides = await new Promise<(Slide | undefined)[]>((resolve, reject) => {
+    const t = d.transaction('slides', 'readonly');
+    const st = t.objectStore('slides');
+    const out: (Slide | undefined)[] = [];
+    (head.slideIds || []).forEach((sid, i) => { const r = st.get(slideKey(id, sid)); r.onsuccess = () => { out[i] = r.result; }; });
+    t.oncomplete = () => resolve(out);
+    t.onerror = () => reject(t.error);
+  });
+  const deck = { ...head, slides: slides.filter(Boolean) as Slide[] } as Deck;
+  delete (deck as DocHead).slideIds;
+  savedSlides.set(id, new Map(deck.slides.map((x) => [x.id, x])));
+  return deck;
 }
 
 export async function setPublishedId(docId: string, publishedId: string) {
@@ -74,11 +122,13 @@ export async function setPublishedId(docId: string, publishedId: string) {
   if (m) await idb.put('meta', docId, { ...m, publishedId });
 }
 
-export const loadDoc = (id: string) => idb.get<Deck>('docs', id);
 
 export async function deleteDoc(id: string) {
   await idb.del('docs', id);
   await idb.del('meta', id);
+  const d = await db();
+  await new Promise<void>((res) => { const t = d.transaction('slides', 'readwrite'); t.objectStore('slides').delete(docRange(id)); t.oncomplete = () => res(); t.onerror = () => res(); });
+  savedSlides.delete(id);
 }
 
 export const listDocs = async () => (await idb.all<DocMeta>('meta')).sort((a, b) => b.updatedAt - a.updatedAt);

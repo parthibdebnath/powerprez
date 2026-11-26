@@ -209,7 +209,7 @@ export function ChartPanel({ el }: { el: ChartElement }) {
             </tbody>
           </table>
         </div>
-        <Row>
+        <Row wrap>
           <button className="btn" onClick={() => set((x) => { x.categories.push(`Item ${x.categories.length + 1}`); x.series.forEach((s) => s.values.push(0)); })}><Plus size={12} /> Row</button>
           <button className="btn" disabled={el.categories.length <= 1} onClick={() => set((x) => { x.categories.pop(); x.series.forEach((s) => s.values.pop()); })}><Minus size={12} /> Row</button>
           {!pie && <button className="btn" onClick={() => set((x) => { x.series.push({ name: `Series ${x.series.length + 1}`, values: x.categories.map(() => 0) }); })}><Plus size={12} /> Series</button>}

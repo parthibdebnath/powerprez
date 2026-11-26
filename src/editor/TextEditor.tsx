@@ -14,7 +14,12 @@ let active: HTMLDivElement | null = null;
 const listeners = new Set<() => void>();
 export const getActiveEditor = () => active;
 export function onEditorSelection(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
-const emit = () => listeners.forEach((f) => f());
+let emitQueued = false;
+const emit = () => {
+  if (emitQueued) return;
+  emitQueued = true;
+  requestAnimationFrame(() => { emitQueued = false; listeners.forEach((f) => f()); });
+};
 
 let pendingCaret: { x: number; y: number } | null = null;
 export function setPendingCaret(p: { x: number; y: number } | null) { pendingCaret = p; }

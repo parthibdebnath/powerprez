@@ -91,6 +91,19 @@ export function Canvas() {
   const elById = useMemo(() => new Map(elements.map((e) => [e.id, e])), [elements]);
 
   // ---------- Auto-height text boxes ----------
+  // Only re-measure when something that affects text height changed (not on moves).
+  const textSig = useMemo(() => {
+    if (!slide) return '';
+    let sig = editingId || '';
+    for (const e of slide.elements) if (e.type === 'text' && e.text.autofit === 'resize') sig += `|${e.id}:${e.w}:${e.h}`;
+    return sig;
+  }, [slide, editingId]);
+  const textBodies = useMemo(() => slide?.elements.filter((e) => e.type === 'text').map((e) => (e.type === 'text' ? e.text : null)), [slide]);
+  const lastBodies = useRef<unknown[] | undefined>(undefined);
+  const bodiesChanged = !lastBodies.current || !textBodies || lastBodies.current.length !== textBodies.length || textBodies.some((b, i) => b !== lastBodies.current![i]);
+  if (bodiesChanged) lastBodies.current = textBodies;
+  const bodiesVersion = useRef(0);
+  if (bodiesChanged) bodiesVersion.current++;
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage || !slide) return;
@@ -118,7 +131,7 @@ export function Canvas() {
     const ro = new ResizeObserver(() => measure());
     stage.querySelectorAll('.tb').forEach((n) => ro.observe(n));
     return () => ro.disconnect();
-  });
+  }, [textSig, bodiesVersion.current, slide?.id]); // eslint-disable-line
 
   // ---------- Pointer handling ----------
 
@@ -129,10 +142,22 @@ export function Canvas() {
     raf.current = requestAnimationFrame(fn);
   };
 
+  const lastDown = useRef<{ t: number; x: number; y: number } | null>(null);
+
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const t = e.target as HTMLElement;
     if (t.closest('.handle, .rot-handle, .adj-handle, .line-handle, .crop-ui')) return;
+    // Our own double-click detection: native dblclick is unreliable with pointer capture.
+    const now = performance.now();
+    const ld = lastDown.current;
+    if (ld && now - ld.t < 450 && Math.hypot(e.clientX - ld.x, e.clientY - ld.y) < 6) {
+      lastDown.current = null;
+      e.preventDefault(); // keep focus in the editor we're about to open
+      onDoubleClick(e);
+      return;
+    }
+    lastDown.current = { t: now, x: e.clientX, y: e.clientY };
     const st = useEditor.getState();
     if (st.editingId) useEditor.setState({ editingId: null });
     if (st.cropId) useEditor.setState({ cropId: null });
@@ -366,8 +391,10 @@ export function Canvas() {
     if (o.kind !== 'marquee') endGesture();
   };
 
-  const onDoubleClick = (e: React.MouseEvent) => {
-    const t = e.target as HTMLElement;
+  function onDoubleClick(e: { clientX: number; clientY: number; target: EventTarget }) {
+    // Pointer capture retargets dblclick to the scroll container — hit-test by coordinates instead.
+    const t = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null) ?? (e.target as HTMLElement);
+    if (t.closest('.text-editor-host, .tb.editing')) return;
     const host = t.closest<HTMLElement>('[data-el]');
     const el = host ? elById.get(host.dataset.el!) : null;
     if (!el || el.locked) return;
@@ -384,7 +411,7 @@ export function Canvas() {
       updateElements([el.id], (x) => { if (x.type === 'shape') x.text = { html: '<p><br></p>', style: { fontFamily: '@body', fontSize: 36, fontWeight: 400, italic: false, underline: false, strike: false, color: '#ffffff', align: 'center', lineHeight: 1.2, letterSpacing: 0, paragraphSpacing: 0, textTransform: 'none' }, vAlign: 'middle', padding: [8, 12, 8, 12], autofit: 'none' }; });
       useEditor.setState({ selection: [el.id], editingId: el.id });
     }
-  };
+  }
 
   const onContextMenu = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
@@ -444,7 +471,6 @@ export function Canvas() {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onDragOver={onDragOver}
       onDragLeave={() => setDropHint(false)}

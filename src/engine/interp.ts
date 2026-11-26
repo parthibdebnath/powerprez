@@ -143,7 +143,7 @@ export const shadowCssFilter = (s: ShadowState | null) =>
 
 // ---------------- Geometry morph between different shape kinds ----------------
 
-const N = 128;
+const N = 96;
 
 // Pure-JS path flattening (all our generated paths use absolute M/L/H/V/C/Q/A/Z).
 // ~100× faster than SVGPathElement.getPointAtLength and needs no DOM.
@@ -272,10 +272,13 @@ export function alignSamples(a: [number, number][], b: [number, number][]): [num
 }
 
 export function samplesPath(a: [number, number][], b: [number, number][], t: number, w: number, h: number): string {
-  let d = '';
+  // Hot path (runs per frame per morphing shape): integer-ish math + array join beats toFixed.
+  const parts: string[] = new Array(a.length);
   for (let i = 0; i < a.length; i++) {
-    const x = lerp(a[i][0], b[i][0], t) * w, y = lerp(a[i][1], b[i][1], t) * h;
-    d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    const p = a[i], q = b[i];
+    const x = Math.round((p[0] + (q[0] - p[0]) * t) * w * 10) / 10;
+    const y = Math.round((p[1] + (q[1] - p[1]) * t) * h * 10) / 10;
+    parts[i] = (i ? 'L' : 'M') + x + ' ' + y;
   }
-  return d + 'Z';
+  return parts.join('') + 'Z';
 }

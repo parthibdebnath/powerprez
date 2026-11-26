@@ -54,13 +54,13 @@ export function PublicViewer({ id }: { id: string }) {
         <div className="pub-actions">
           {deck.settings.allowDownload && <button className="btn" onClick={download}><Download size={14} /> Download</button>}
           <button className="btn" onClick={() => setPlaying({ presenter: true })}><MonitorPlay size={14} /> Present</button>
-          <button className="btn primary" onClick={() => setPlaying({ presenter: false })}><Play size={13} fill="currentColor" /> Play</button>
+          <button className="btn primary" onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); setPlaying({ presenter: false }); }}><Play size={13} fill="currentColor" /> Play</button>
         </div>
       </header>
       <main className="pub-stage">
         <div className="pub-frame">
           <Player deck={deck} startIndex={0} interactive={!playing} />
-          <button className="pub-fs" title="Full screen" onClick={() => setPlaying({ presenter: false })}><Maximize size={16} /></button>
+          <button className="pub-fs" title="Full screen" onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); setPlaying({ presenter: false }); }}><Maximize size={16} /></button>
         </div>
         <div className="pub-hint">Click the slide or press → to advance · {deck.slides.filter((s) => !s.hidden).length} slides</div>
       </main>

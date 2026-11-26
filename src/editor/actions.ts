@@ -10,9 +10,15 @@ import { makeDeck } from '../model/defaults';
 
 const S = () => useEditor.getState();
 
+/** Enter full screen synchronously (must run inside the click/key handler). */
+export function enterFullscreen() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
 export function play(fromStart = false) {
   const s = S();
   if (!s.deck) return;
+  enterFullscreen();
   useEditor.setState({ editingId: null });
   const idx = fromStart ? 0 : s.deck.slides.findIndex((x) => x.id === s.slideId);
   useUI.setState({ playing: { start: Math.max(0, idx), presenter: false } });

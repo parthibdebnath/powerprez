@@ -15,6 +15,7 @@ import { Slideshow } from '../present/Slideshow';
 import { ShareSheet } from './ShareSheet';
 import { PrintView } from './PrintView';
 import { ShortcutsSheet } from './ShortcutsSheet';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 
 // ---------------- Autosave (IndexedDB) ----------------
 
@@ -25,7 +26,9 @@ function useAutosave() {
       if (!d) return;
       useEditor.setState({ saveState: 'saving' });
       try {
+        const t0 = performance.now();
         await saveDoc(d);
+        (window as unknown as { __ppSaveMs: number }).__ppSaveMs = performance.now() - t0;
         if (useEditor.getState().deck === d) useEditor.setState({ saveState: 'saved' });
       } catch (e) {
         console.error(e);
@@ -128,15 +131,15 @@ export function Editor() {
       <MenuBar />
       <Toolbar />
       <div className="editor-body">
-        {navigator && <Navigator />}
+        {navigator && <ErrorBoundary label="slide navigator" compact><Navigator /></ErrorBoundary>}
         <main className="editor-main">
-          <Canvas />
+          <ErrorBoundary label="canvas"><Canvas /></ErrorBoundary>
           {notes && <NotesPanel />}
         </main>
-        <Inspector />
+        <ErrorBoundary label="inspector" compact><Inspector /></ErrorBoundary>
       </div>
-      <PreviewOverlay />
-      {playing && <Slideshow start={playing.start} presenter={playing.presenter} onExit={() => useUI.setState({ playing: null })} />}
+      <ErrorBoundary label="preview" compact><PreviewOverlay /></ErrorBoundary>
+      {playing && <ErrorBoundary label="slideshow"><Slideshow start={playing.start} presenter={playing.presenter} onExit={() => useUI.setState({ playing: null })} /></ErrorBoundary>}
       {share && <ShareSheet onClose={() => useUI.setState({ share: false })} />}
       {printing && <PrintView onDone={() => useUI.setState({ printing: false })} />}
       {shortcuts && <ShortcutsSheet onClose={() => useUI.setState({ shortcuts: false })} />}

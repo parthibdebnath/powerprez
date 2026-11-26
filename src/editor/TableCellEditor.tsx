@@ -16,7 +16,8 @@ export function TableCellEditor({ el, r, c, theme, stage }: { el: TableElement; 
   const measure = () => {
     const td = stage?.querySelector<HTMLElement>(`[data-el="${el.id}"] td[data-rc="${r}:${c}"]`);
     if (!td) return;
-    setRect({ x: td.offsetLeft, y: td.offsetTop, w: td.offsetWidth, h: td.offsetHeight });
+    const n = { x: td.offsetLeft, y: td.offsetTop, w: td.offsetWidth, h: td.offsetHeight };
+    setRect((r) => (r && r.x === n.x && r.y === n.y && r.w === n.w && r.h === n.h ? r : n));
   };
 
   useLayoutEffect(() => {
@@ -55,9 +56,10 @@ export function TableCellEditor({ el, r, c, theme, stage }: { el: TableElement; 
 
   return (
     <div style={{ position: 'absolute', left: el.x, top: el.y, width: el.w, height: el.h, transform: elementTransform(el), zIndex: 5, pointerEvents: 'none' }}>
-      {rect && (
+      {(
         <div style={{
-          position: 'absolute', left: rect.x, top: rect.y, width: rect.w, minHeight: rect.h, padding: st.cellPadding,
+          position: 'absolute', left: rect?.x ?? 0, top: rect?.y ?? 0, width: rect?.w ?? 10, minHeight: rect?.h ?? 10, padding: st.cellPadding,
+          opacity: rect ? 1 : 0,
           display: 'flex', flexDirection: 'column', justifyContent: cell.vAlign === 'top' ? 'flex-start' : cell.vAlign === 'bottom' ? 'flex-end' : 'center',
           fontFamily: resolveFont(st.fontFamily, theme), fontSize: st.fontSize, lineHeight: 1.25,
           color: header ? resolveColor(st.headerColor, theme) : resolveColor(st.color, theme), fontWeight: header ? 600 : undefined,

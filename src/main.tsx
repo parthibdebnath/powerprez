@@ -4,6 +4,7 @@ import './styles/fonts';
 import './styles/base.css';
 import './styles/render.css';
 import { useLocation, parseRoute } from './router';
+import { ErrorBoundary } from './ui/ErrorBoundary';
 
 const App = lazy(() => import('./App'));
 const TestPage = lazy(() => import('./TestPage'));
@@ -19,7 +20,7 @@ function Root() {
   const route = parseRoute(loc);
   return (
     <Suspense fallback={null}>
-      {route.name === 'test' ? <TestPage /> : <App route={route} />}
+      <ErrorBoundary label="app">{route.name === 'test' ? <TestPage /> : <App route={route} />}</ErrorBoundary>
     </Suspense>
   );
 }
