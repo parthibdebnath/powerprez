@@ -25,4 +25,9 @@ function Root() {
   );
 }
 
+// Offline support (production only; dev uses Vite's HMR server).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+}
+
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);
