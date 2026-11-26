@@ -7,13 +7,12 @@ import {
 } from './interp';
 import { easing as getEasing } from './easing';
 import { shapePath, textInset, EVENODD } from '../model/shapes';
-import { ElementContent, HiddenCtx, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
+import { ElementContent, HiddenCtx, GifCtx, usePlaybackUrl, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
 import { ChartView } from '../render/ChartView';
 import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
 import { dashArray, linearEndpoints } from '../render/fill';
 import { lerp, clamp, mixColor, resolveColor } from '../model/util';
-import { useAssetUrl } from '../render/useAsset';
 
 // ============================================================================
 // Morph transition.
@@ -28,10 +27,16 @@ import { useAssetUrl } from '../render/useAsset';
 type FrameFn = (e: number, p: number) => void;
 const FrameCtx = createContext<{ add(fn: FrameFn): () => void } | null>(null);
 /** Build-hidden ids of the outgoing / incoming slide (for objects inside groups). */
-const SidesCtx = createContext<{ from: Set<string> | null; to: Set<string> | null }>({ from: null, to: null });
+interface Sides { from: Set<string> | null; to: Set<string> | null; fromGifs: Map<string, string> | null; toGifs: Map<string, string> | null }
+const SidesCtx = createContext<Sides>({ from: null, to: null, fromGifs: null, toGifs: null });
+/** Render as part of the outgoing / incoming slide: its build-hidden objects and GIF playback clocks. */
 function Side({ side, children }: { side: 'from' | 'to'; children: ReactNode }) {
   const s = useContext(SidesCtx);
-  return <HiddenCtx.Provider value={s[side]}>{children}</HiddenCtx.Provider>;
+  return (
+    <HiddenCtx.Provider value={s[side]}>
+      <GifCtx.Provider value={side === 'from' ? s.fromGifs : s.toGifs}>{children}</GifCtx.Provider>
+    </HiddenCtx.Provider>
+  );
 }
 
 function useFrame(fn: FrameFn) {
@@ -406,7 +411,7 @@ function TextLayers({ a, b, theme, frameRef }: { a: SlideElement; b: SlideElemen
 
 /** Same-picture morph: interpolate box, crop, corner radius and filters. */
 function ImageLerp({ a, b, frameRef }: { a: ImageElement; b: ImageElement; frameRef: { current: ((s: BoxState, e: number) => void) | null } }) {
-  const url = useAssetUrl(a.assetId);
+  const url = usePlaybackUrl(a.assetId); // incoming slide's clock (shared with the settled slide)
   const clipRef = useRef<HTMLDivElement>(null), imgRef = useRef<HTMLImageElement>(null);
   const fa = a.filters, fb = b.filters;
   frameRef.current = (s, e) => {
@@ -435,7 +440,7 @@ function ImageLerp({ a, b, frameRef }: { a: ImageElement; b: ImageElement; frame
   };
   return (
     <div ref={clipRef} style={{ position: 'absolute', left: 0, top: 0, overflow: 'hidden', clipPath: a.mask && a.mask !== b.mask ? undefined : undefined }}>
-      {url && <img ref={imgRef} src={url} alt="" draggable={false} style={{ position: 'absolute', maxWidth: 'none', filter: imageFilterCss(a) }} />}
+      {url && <img key={url} ref={imgRef} src={url} alt="" draggable={false} style={{ position: 'absolute', maxWidth: 'none', filter: imageFilterCss(a) }} />}
     </div>
   );
 }
@@ -539,7 +544,7 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
     <div ref={ref} className="mo-item">
       {geomOn && <div className="mo-layer"><GeomLayer a={a} b={b} ga={ga} gb={gb} theme={theme} frameRef={geomFrame} /></div>}
       {content === 'text' && <TextLayers a={a} b={b} theme={theme} frameRef={contentFrame} />}
-      {content === 'image' && <ImageLerp a={a as ImageElement} b={b as ImageElement} frameRef={contentFrame} />}
+      {content === 'image' && <Side side="to"><ImageLerp a={a as ImageElement} b={b as ImageElement} frameRef={contentFrame} /></Side>}
       {content === 'reactive' && <ReactiveLerp a={a as LineElement} b={b as LineElement} theme={theme} frameRef={contentFrame} />}
       {content === 'generic' && <GenericLayers a={a} b={b} theme={theme} single={genericSingle} frameRef={contentFrame} />}
       {tokenText && <div ref={markerA} className="mo-layer" style={{ width: a.w, height: a.h }}><MarkerLayer el={a} theme={theme} /></div>}
@@ -663,6 +668,9 @@ export interface MorphStageProps {
   fixedProgress?: number;
   /** false = pre-built and parked at frame 0 (armed); the clock starts when it turns true. */
   running?: boolean;
+  /** GIF playback URLs of the outgoing / incoming slide (continuous animation through the morph). */
+  fromGifs?: Map<string, string> | null;
+  toGifs?: Map<string, string> | null;
 }
 
 const resolveRoot = (r: MorphStageProps['fromRoot']) => (typeof r === 'function' ? r() : r ?? null);
@@ -674,7 +682,7 @@ export function MorphStage(props: MorphStageProps) {
   const ctx = useMemo(() => ({ add(fn: FrameFn) { fns.current.add(fn); return () => { fns.current.delete(fn); }; } }), []);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
-  const sides = useMemo(() => ({ from: props.fromHidden ?? null, to: props.toHidden ?? null }), [props.fromHidden, props.toHidden]);
+  const sides = useMemo(() => ({ from: props.fromHidden ?? null, to: props.toHidden ?? null, fromGifs: props.fromGifs ?? null, toGifs: props.toGifs ?? null }), [props.fromHidden, props.toHidden, props.fromGifs, props.toGifs]);
 
   // Measure + plan before first paint.
   useLayoutEffect(() => {

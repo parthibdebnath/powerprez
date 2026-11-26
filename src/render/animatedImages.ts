@@ -33,3 +33,22 @@ export async function freshUrl(id: string): Promise<string | null> {
   const b = await assetBlob(id);
   return b ? URL.createObjectURL(b) : null;
 }
+
+// ---------------- Continuous playback across transitions ----------------
+// Images that share one URL share one animation clock. The player gives each
+// GIF on an appearing slide a URL at the moment the transition starts and hands
+// the same URL to every image showing it (incoming layer, morph layers, settled
+// slide), so playback starts with the transition and never restarts or pauses.
+
+const ready = new Map<string, Blob>();
+
+/** Load GIF bytes ahead of time so playback URLs can be created synchronously. */
+export function preloadAnimated(ids: Iterable<string>): Promise<void> {
+  return Promise.all([...ids].map((id) => assetBlob(id).then((b) => { if (b) ready.set(id, b); }))).then(() => undefined);
+}
+
+/** New playback URL right now (null if bytes aren't loaded yet). */
+export function playbackUrlSync(id: string): string | null {
+  const b = ready.get(id);
+  return b ? URL.createObjectURL(b) : null;
+}

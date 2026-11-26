@@ -37,7 +37,7 @@ await page.screenshot({ path: `${out}/m01-photo.png` });
 // video via Media menu
 await page.click('.tb-item[title="Media"]'); await sleep(400);
 let vb = null;
-for (const it of await page.$$('.menu .menu-item')) if ((await it.evaluate((n) => n.textContent)).startsWith('Video')) vb = await it.boundingBox();
+for (const it of await page.$$('.menu .menu-item')) if (/^Video(…|\.\.\.)/.test(await it.evaluate((n) => n.textContent.trim()))) vb = await it.boundingBox();
 const [fc2] = await Promise.all([page.waitForFileChooser(), page.mouse.click(vb.x + 20, vb.y + vb.height / 2)]);
 await fc2.accept([`${dir}/clip.mp4`, `${dir}/alpha.png`]);
 await sleep(2500);

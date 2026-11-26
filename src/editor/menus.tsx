@@ -36,9 +36,9 @@ export const tableSubmenu = (): MenuItem[] => [[2, 2], [3, 3], [4, 4], [5, 3], [
 
 export const layoutSubmenu = (apply: boolean): MenuItem[] => LAYOUTS.map((l) => ({ label: l.name, action: () => (apply ? C.applyLayout(l.id) : C.addSlide(l.id)) }));
 
-async function insertOnlineVideo() {
-  const url = await promptDialog('Insert Online Video', '', 'https://www.youtube.com/watch?v=…', 'Paste a YouTube or Vimeo link. It plays during the presentation when online.');
-  if (url) C.insertEmbed(url.trim());
+export async function insertOnlineVideo() {
+  const url = await promptDialog('Insert Video from Link', '', 'https://…/video.mp4 or YouTube link', 'Paste a YouTube or Vimeo link, or a direct link to a video or audio file (.mp4, .webm, .mp3…). Linked videos stream from their own address and use no storage.');
+  if (url) await C.insertEmbed(url.trim());
 }
 async function insertImageUrl() {
   const url = await promptDialog('Insert Image from Web', '', 'https://…/image.jpg');
@@ -126,7 +126,7 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
         { label: 'Image…', shortcut: 'Mod+Shift+I', action: C.chooseImage },
         { label: 'Image from Web…', action: insertImageUrl },
         { label: 'Video or Audio…', action: C.chooseMedia },
-        { label: 'Online Video…', action: insertOnlineVideo },
+        { label: 'Video from Link…', action: insertOnlineVideo },
         'sep',
         { label: 'Table', submenu: tableSubmenu() },
         { label: 'Chart', submenu: chartSubmenu() },

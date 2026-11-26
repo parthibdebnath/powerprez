@@ -1,7 +1,9 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Deck, Slide } from '../model/types';
 import { SlideView } from '../render/SlideView';
-import { ShownCtx } from '../render/ElementView';
+import { GifCtx } from '../render/ElementView';
+import { preloadAnimated, playbackUrlSync } from '../render/animatedImages';
+import type { SlideElement } from '../model/types';
 import { MorphStage } from '../engine/MorphStage';
 import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type Step, type Persist } from '../engine/animations';
 import { transitionSpec } from '../engine/transitions';
@@ -74,14 +76,59 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const steps: Step[] = slide ? stepsBySlide.get(slide.id) || [] : [];
 
   const rootRef = useRef<HTMLDivElement>(null);
-  // How many times each slide has appeared (restarts GIFs on every appearance).
-  const shownCount = useRef(new Map<string, number>());
-  const lastShown = useRef<string | null>(null);
-  if (slide && !ended && lastShown.current !== slide.id) {
-    lastShown.current = slide.id;
-    shownCount.current.set(slide.id, (shownCount.current.get(slide.id) || 0) + 1);
+  // ---- GIF playback: one URL (= one animation clock) per GIF per slide appearance ----
+  // Created the moment a slide appears (i.e. when its transition starts) and shared by
+  // the incoming layer, the morph stage and the settled slide, so playback is continuous.
+  // A GIF also on the previous slide keeps that slide's URL and simply plays on.
+  const gifIdsBySlide = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const s of deck.slides) {
+      const ids: string[] = [];
+      const walk = (els: SlideElement[]) => els.forEach((e) => {
+        if (e.type === 'image' && deck.assets[e.assetId]?.mime === 'image/gif') ids.push(e.assetId);
+        else if (e.type === 'group') walk(e.children);
+      });
+      walk(s.elements);
+      if (ids.length) m.set(s.id, [...new Set(ids)]);
+    }
+    return m;
+  }, [deck.slides, deck.assets]);
+  const gifMaps = useRef(new Map<string, Map<string, string>>());
+  const gifShown = useRef<string | null>(null);
+  const [, setGifTick] = useState(0);
+  const buildGifMap = (slideId: string, prevId: string | null) => {
+    const prev = prevId ? gifMaps.current.get(prevId) : undefined;
+    const m = new Map<string, string>();
+    for (const id of gifIdsBySlide.get(slideId) || []) {
+      const u = prev?.get(id) ?? playbackUrlSync(id);
+      if (u) m.set(id, u);
+    }
+    return m;
+  };
+  if (slide && !ended && gifShown.current !== slide.id) {
+    gifMaps.current.set(slide.id, buildGifMap(slide.id, gifShown.current));
+    gifShown.current = slide.id;
   }
-  if (ended) lastShown.current = null;
+  if (ended) gifShown.current = null;
+  // Preload GIF bytes so URLs can be minted synchronously at transition start.
+  useEffect(() => {
+    const all = new Set([...gifIdsBySlide.values()].flat());
+    if (!all.size) return;
+    let alive = true;
+    preloadAnimated(all).then(() => {
+      if (!alive || !gifShown.current) return;
+      // fill in GIFs that weren't loaded when the current slide appeared
+      const cur = gifMaps.current.get(gifShown.current);
+      const want = gifIdsBySlide.get(gifShown.current) || [];
+      if (cur && want.some((id) => !cur.has(id))) {
+        const m = new Map(cur);
+        for (const id of want) if (!m.has(id)) { const u = playbackUrlSync(id); if (u) m.set(id, u); }
+        gifMaps.current.set(gifShown.current, m);
+        setGifTick((t) => t + 1);
+      }
+    });
+    return () => { alive = false; };
+  }, [gifIdsBySlide]);
   const roots = useRef(new Map<string, HTMLDivElement>());
   const refCbs = useRef(new Map<string, (n: HTMLDivElement | null) => void>());
   const layerRef = (id: string) => {
@@ -188,6 +235,19 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, [order, deck.slides, stepsBySlide, instant, pos, slide, slideIdx, baseState]);
 
   const endTransition = useCallback(() => setTrans(null), []);
+
+  // Release playback URLs of slides that are no longer on screen (keeping shared ones).
+  useEffect(() => {
+    if (trans) return;
+    const curId = gifShown.current;
+    const keep = new Set(curId ? gifMaps.current.get(curId)?.values() ?? [] : []);
+    for (const [sid, m] of [...gifMaps.current]) {
+      if (sid === curId) continue;
+      m.forEach((u) => { if (!keep.has(u)) setTimeout(() => URL.revokeObjectURL(u), 1000); });
+      gifMaps.current.delete(sid);
+    }
+  }, [trans, slideIdx]); // eslint-disable-line
+  useEffect(() => () => { gifMaps.current.forEach((m) => m.forEach((u) => URL.revokeObjectURL(u))); gifMaps.current.clear(); }, []);
 
   // Auto-play first step (with/after previous at slide start) once the slide is shown.
   useEffect(() => {
@@ -358,7 +418,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       morph = (
         <MorphLayer key={`m:${from.id}>${to.id}`} from={from} to={to} deck={deck} running
           fromRoot={() => roots.current.get(from.id) || null} toRoot={() => roots.current.get(to.id) || null}
-          fromHidden={trans.fromHidden} toHidden={initHidden.get(to.id) || EMPTY} onDone={endTransition} />
+          fromHidden={trans.fromHidden} toHidden={initHidden.get(to.id) || EMPTY} onDone={endTransition}
+          fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={gifMaps.current.get(to.id) ?? null} />
       );
     }
   } else if (!ended && slide) {
@@ -368,7 +429,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       morph = (
         <MorphLayer key={`m:${slide.id}>${nextSlide.id}`} from={slide} to={nextSlide} deck={deck} running={false}
           fromRoot={() => roots.current.get(slide.id) || null} toRoot={() => roots.current.get(nextSlide.id) || null}
-          fromHidden={baseState.hidden} toHidden={initHidden.get(nextSlide.id) || EMPTY} onDone={endTransition} />
+          fromHidden={baseState.hidden} toHidden={initHidden.get(nextSlide.id) || EMPTY} onDone={endTransition}
+          fromGifs={gifMaps.current.get(slide.id) ?? null} toGifs={null} />
       );
     }
   }
@@ -380,9 +442,9 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
         <div className="player-3d" style={spec?.perspective ? { perspective: W * 1.6 } : undefined}>
           {layers.map((l) => (
             <div key={l.s.id} ref={layerRef(l.s.id)} className={'player-layer' + (l.visible ? '' : ' player-prefetch')} style={{ zIndex: l.z }} aria-hidden={!l.visible}>
-              <ShownCtx.Provider value={l.visible ? shownCount.current.get(l.s.id) || 0 : 0}>
+              <GifCtx.Provider value={gifMaps.current.get(l.s.id) ?? null}>
                 <SlideView slide={l.s} theme={theme} width={W} height={H} mode="present" hiddenIds={l.hidden} slideNumber={slideNo(l.s)} />
-              </ShownCtx.Provider>
+              </GifCtx.Provider>
             </div>
           ))}
         </div>
@@ -395,7 +457,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   );
 });
 
-const MorphLayer = memo(function MorphLayer({ from, to, deck, running, fromRoot, toRoot, fromHidden, toHidden, onDone }: {
+const MorphLayer = memo(function MorphLayer({ from, to, deck, running, fromRoot, toRoot, fromHidden, toHidden, onDone, fromGifs, toGifs }: {
+  fromGifs: Map<string, string> | null; toGifs: Map<string, string> | null;
   from: Slide; to: Slide; deck: Deck; running: boolean; fromRoot: () => HTMLElement | null; toRoot: () => HTMLElement | null;
   fromHidden: Set<string>; toHidden: Set<string>; onDone: () => void;
 }) {
@@ -404,7 +467,7 @@ const MorphLayer = memo(function MorphLayer({ from, to, deck, running, fromRoot,
     <div className="player-layer" style={{ zIndex: 5, visibility: running ? 'visible' : 'hidden' }}>
       <MorphStage from={from} to={to} theme={deck.theme} width={deck.width} height={deck.height}
         duration={t.duration} easingName={t.easing} mode={t.morphMode}
-        fromRoot={fromRoot} toRoot={toRoot} fromHidden={fromHidden} toHidden={toHidden}
+        fromRoot={fromRoot} toRoot={toRoot} fromHidden={fromHidden} toHidden={toHidden} fromGifs={fromGifs} toGifs={toGifs}
         running={running} onDone={onDone} />
     </div>
   );

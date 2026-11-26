@@ -169,8 +169,42 @@ export async function chooseMedia() {
   if (files.length) await insertImageFiles(files);
 }
 
-export function insertEmbed(url: string) {
-  insertElements([centered(makeMedia('embed', { url, w: 1280, h: 720, name: 'Online Video' }))]);
+const EMBED_RE = /youtube\.com|youtu\.be|vimeo\.com/i;
+const AUDIO_EXT = /\.(mp3|m4a|aac|wav|oga|ogg|opus|flac)(\?|#|$)/i;
+export const MEDIA_LINK_RE = /\.(mp4|m4v|webm|mov|ogv|mkv|mp3|m4a|aac|wav|oga|ogg|opus|flac)(\?|#|$)/i;
+
+/** Natural size of a remote video (null if it can't be read in time). Uses no storage. */
+function probeVideo(url: string, timeout = 5000): Promise<{ w: number; h: number } | null> {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    const done = (r: { w: number; h: number } | null) => { clearTimeout(t); v.removeAttribute('src'); v.load(); resolve(r); };
+    const t = setTimeout(() => done(null), timeout);
+    v.preload = 'metadata'; v.muted = true;
+    v.onloadedmetadata = () => done(v.videoWidth && v.videoHeight ? { w: v.videoWidth, h: v.videoHeight } : null);
+    v.onerror = () => done(null);
+    v.src = url;
+  });
+}
+
+/**
+ * Insert a video by link. YouTube/Vimeo become an embedded player; any other link
+ * (e.g. a direct .mp4) becomes a native video/audio object that streams from that
+ * address — nothing is copied into the deck or uploaded when publishing.
+ */
+export async function insertEmbed(url: string) {
+  if (EMBED_RE.test(url)) {
+    insertElements([centered(makeMedia('embed', { url, w: 1280, h: 720, name: 'Online Video' }))]);
+    return;
+  }
+  if (AUDIO_EXT.test(url)) {
+    insertElements([centered(makeMedia('audio', { url, name: 'Audio' }))]);
+    return;
+  }
+  const size = await probeVideo(url);
+  let w = 1280, h = 720;
+  if (size) { const k = Math.min(1280 / size.w, 720 / size.h, 1600 / size.w, 900 / size.h); w = Math.round(size.w * k); h = Math.round(size.h * k); }
+  if (!size) toast('Couldn’t load that video yet — it was added anyway and will play if the link works.');
+  insertElements([centered(makeMedia('video', { url, w, h, name: 'Video' }))]);
 }
 
 export async function insertImageFromUrl(url: string) {
@@ -517,7 +551,7 @@ export async function handlePaste(dt: DataTransfer | null) {
   const text = dt?.getData('text/plain') || '';
   if (/^https?:\/\/\S+$/i.test(text.trim())) {
     const u = text.trim();
-    if (/youtube\.com|youtu\.be|vimeo\.com/.test(u)) { insertEmbed(u); return; }
+    if (EMBED_RE.test(u) || MEDIA_LINK_RE.test(u)) { await insertEmbed(u); return; }
     if (/\.(png|jpe?g|gif|webp|svg|avif)(\?|$)/i.test(u)) { await insertImageFromUrl(u); return; }
   }
   if (html.trim() || text.trim()) {

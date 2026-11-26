@@ -1,5 +1,5 @@
-import { createContext, memo, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { isAnimated, stillUrl, freshUrl } from './animatedImages';
+import { createContext, memo, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { isAnimated, stillUrl } from './animatedImages';
 import type {
   SlideElement, Theme, ShapeElement, TextElement, ImageElement, LineElement, TableElement, MediaElement, GroupElement, Fill, ArrowHead,
 } from '../model/types';
@@ -16,8 +16,15 @@ export type RenderMode = 'edit' | 'thumb' | 'present';
 export const HiddenCtx = createContext<Set<string> | null>(null);
 /** Render animated images (GIFs) as a still first frame — set by slide thumbnails. */
 export const StillCtx = createContext(false);
-/** Increments each time this slide appears in the slideshow (restarts GIFs). 0 = not shown. */
-export const ShownCtx = createContext(0);
+/** Slideshow playback URLs for animated images (assetId → URL with its own animation clock). */
+export const GifCtx = createContext<Map<string, string> | null>(null);
+
+/** Asset URL for display: the slideshow's playback URL for GIFs when one is provided. */
+export function usePlaybackUrl(assetId: string | null | undefined): string | null {
+  const url = useAssetUrl(assetId);
+  const gifs = useContext(GifCtx);
+  return (assetId && gifs?.get(assetId)) || url;
+}
 /** Element whose text is being edited in an overlay (its own text is hidden). */
 export const EditingTextCtx = createContext<string | null>(null);
 
@@ -133,36 +140,23 @@ export function cropStyle(el: Pick<ImageElement, 'crop' | 'w' | 'h'>): CSSProper
   return { position: 'absolute', left: -l * fw, top: -t * fh, width: fw, height: fh, maxWidth: 'none' };
 }
 
-/** Source for an image, handling GIF stills (thumbnails) and restarts (slideshow). */
-function useImageSrc(assetId: string, mode: RenderMode): string | null {
-  const url = useAssetUrl(assetId);
+/** Source for an image: GIF stills in thumbnails, shared playback URLs in the slideshow. */
+function useImageSrc(assetId: string): string | null {
+  const url = usePlaybackUrl(assetId);
   const still = useContext(StillCtx);
-  const shown = useContext(ShownCtx);
-  const animated = !!url && isAnimated(assetId);
-  const [alt, setAlt] = useState<string | null>(null);
-  const owned = useRef<string | null>(null); // fresh URLs we must revoke
+  const animated = still && !!url && isAnimated(assetId);
+  const [stillSrc, setStill] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    if (!animated) { setAlt(null); return; }
-    if (still) {
-      stillUrl(assetId).then((u) => { if (alive) setAlt(u); });
-    } else if (mode === 'present' && shown > 0) {
-      freshUrl(assetId).then((u) => {
-        if (!alive) { if (u) URL.revokeObjectURL(u); return; }
-        const prev = owned.current;
-        owned.current = u;
-        setAlt(u);
-        if (prev) setTimeout(() => URL.revokeObjectURL(prev), 2000);
-      });
-    } else setAlt(null);
+    if (animated) stillUrl(assetId).then((u) => { if (alive) setStill(u); });
+    else setStill(null);
     return () => { alive = false; };
-  }, [animated, still, shown, mode, assetId]);
-  useEffect(() => () => { if (owned.current) URL.revokeObjectURL(owned.current); }, []);
-  return alt ?? url;
+  }, [animated, assetId]);
+  return (animated && stillSrc) || url;
 }
 
 const ImageView = memo(function ImageView({ el, theme, mode }: { el: ImageElement; theme: Theme; mode: RenderMode }) {
-  const url = useImageSrc(el.assetId, mode);
+  const url = useImageSrc(el.assetId);
   const clip = el.mask ? `path("${shapePath(el.mask, el.w, el.h, 0.15)}")` : undefined;
   const wrap: CSSProperties = {
     position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: el.mask ? undefined : el.radius,
@@ -178,7 +172,7 @@ const ImageView = memo(function ImageView({ el, theme, mode }: { el: ImageElemen
     <div style={outer}>
       <div style={wrap}>
         {url
-          ? <img src={url} alt={el.alt || ''} draggable={false} decoding="async" loading={mode === 'thumb' ? 'lazy' : 'eager'} style={{ ...cropStyle(el), filter: imageFilterCss(el), objectFit: 'fill', userSelect: 'none' }} />
+          ? <img key={url} src={url} alt={el.alt || ''} draggable={false} decoding="async" loading={mode === 'thumb' ? 'lazy' : 'eager'} style={{ ...cropStyle(el), filter: imageFilterCss(el), objectFit: 'fill', userSelect: 'none' }} />
           : <div className="img-missing" />}
       </div>
     </div>
@@ -297,11 +291,13 @@ function embedUrl(url: string): string | null {
 const MediaView = memo(function MediaView({ el, mode }: { el: MediaElement; mode: RenderMode }) {
   const src = useAssetUrl(el.assetId);
   const poster = useAssetUrl(el.posterAssetId);
+  const [failed, setFailed] = useState<string | null>(null);
   const url = src || el.url || '';
   const live = mode === 'present';
   const style: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%', borderRadius: el.radius, overflow: 'hidden', background: el.kind === 'audio' ? 'transparent' : '#000' };
-  if (el.kind === 'embed' || (!src && el.url && embedUrl(el.url))) {
-    const e = el.url ? embedUrl(el.url) : null;
+  const e = !src && el.url ? embedUrl(el.url) : null;
+  // YouTube/Vimeo → iframe player. Any other link (even on an 'embed' object) plays natively below.
+  if (e || (el.kind === 'embed' && !el.url)) {
     if (live && e) return <iframe src={e + (el.autoplay ? '&autoplay=1' : '')} style={{ ...style, border: 0 }} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen title={el.name} />;
     return <div className="media-ph" style={style}><span>▶︎ {el.url ? 'Online video' : 'No video'}</span></div>;
   }
@@ -310,8 +306,10 @@ const MediaView = memo(function MediaView({ el, mode }: { el: MediaElement; mode
     return <audio src={url} controls={el.controls} loop={el.loop} muted={el.muted} data-autoplay={el.autoplay ? '1' : undefined} style={{ ...style, background: 'transparent' }} />;
   }
   if (!url) return <div className="media-ph" style={style}><span>Video</span></div>;
+  if (failed === url) return <div className="media-ph" style={style}><span>{src ? 'Video can’t play' : 'Video link unavailable'}</span></div>;
   return (
     <video
+      onError={() => setFailed(url)}
       src={url} poster={poster || undefined} style={{ ...style, objectFit: 'cover' }} playsInline
       controls={live && el.controls} loop={el.loop} muted={el.muted || !live}
       preload={live ? 'auto' : 'metadata'} data-autoplay={el.autoplay ? '1' : undefined}

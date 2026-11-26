@@ -10,7 +10,7 @@ import * as C from './commands';
 import * as A from './actions';
 import { SHAPES, SHAPE_GROUPS, shapePath } from '../model/shapes';
 import type { ShapeKind, ChartType } from '../model/types';
-import { layoutSubmenu } from './menus';
+import { layoutSubmenu, insertOnlineVideo } from './menus';
 import { promptDialog } from '../ui/Dialog';
 
 function Item({ icon, label, onClick, active, menu, refEl, disabled, accent }: { icon: ReactNode; label: string; onClick?: (e: React.MouseEvent) => void; active?: boolean; menu?: boolean; refEl?: React.Ref<HTMLButtonElement>; disabled?: boolean; accent?: boolean }) {
@@ -118,7 +118,7 @@ export function Toolbar() {
           'sep',
           { label: 'Video…', icon: <Film size={14} />, action: C.chooseMedia },
           { label: 'Audio…', icon: <Music size={14} />, action: C.chooseMedia },
-          { label: 'Online Video (YouTube, Vimeo)…', icon: <Globe size={14} />, action: async () => { const u = await promptDialog('Insert Online Video', '', 'https://www.youtube.com/watch?v=…'); if (u) C.insertEmbed(u.trim()); } },
+          { label: 'Video from Link (.mp4, YouTube…)…', icon: <Globe size={14} />, action: insertOnlineVideo },
         ])} />
         <span className="tb-space" />
         <Item icon={<StickyNote size={18} />} label="Notes" active={notes} onClick={() => useEditor.setState({ notes: !notes })} />
