@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react';
+import { useEditor, currentSlide, updateSlide } from '../store/editor';
+import { useUI } from '../store/ui';
+import { MenuBar } from './MenuBar';
+import { Toolbar } from './Toolbar';
+import { Navigator } from './Navigator';
+import { Canvas } from './Canvas';
+import { Inspector } from '../inspector/Inspector';
+import { handleEditorKey } from './shortcuts';
+import { copySelectionTo, handlePaste, deleteSelection } from './commands';
+import { saveDoc } from '../io/db';
+import { debounce } from '../model/util';
+import { Player } from '../present/Player';
+import { Slideshow } from '../present/Slideshow';
+import { ShareSheet } from './ShareSheet';
+import { PrintView } from './PrintView';
+import { ShortcutsSheet } from './ShortcutsSheet';
+
+// ---------------- Autosave (IndexedDB) ----------------
+
+function useAutosave() {
+  useEffect(() => {
+    const save = debounce(async () => {
+      const d = useEditor.getState().deck;
+      if (!d) return;
+      useEditor.setState({ saveState: 'saving' });
+      try {
+        await saveDoc(d);
+        if (useEditor.getState().deck === d) useEditor.setState({ saveState: 'saved' });
+      } catch (e) {
+        console.error(e);
+        useEditor.setState({ saveState: 'error' });
+      }
+    }, 700);
+    const unsub = useEditor.subscribe((s, p) => { if (s.deck && s.deck !== p.deck) save(); });
+    const flush = () => save.flush();
+    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flush);
+    return () => { unsub(); flush(); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', flush); };
+  }, []);
+}
+
+// ---------------- Notes ----------------
+
+function NotesPanel() {
+  const slide = useEditor((s) => s.deck?.slides.find((x) => x.id === s.slideId));
+  const [h, setH] = useState(() => Number(localStorage.getItem('pp.notesH')) || 150);
+  const drag = useRef<{ y: number; h: number } | null>(null);
+  if (!slide) return null;
+  return (
+    <div className="notes" style={{ height: h }}>
+      <div className="notes-grip"
+        onPointerDown={(e) => { drag.current = { y: e.clientY, h }; (e.target as HTMLElement).setPointerCapture(e.pointerId); }}
+        onPointerMove={(e) => { if (drag.current) { const nh = Math.max(70, Math.min(500, drag.current.h - (e.clientY - drag.current.y))); setH(nh); } }}
+        onPointerUp={() => { drag.current = null; localStorage.setItem('pp.notesH', String(h)); }} />
+      <textarea
+        className="notes-text"
+        placeholder="Click to add presenter notes"
+        value={slide.notes}
+        onKeyDown={(e) => e.stopPropagation()}
+        onChange={(e) => updateSlide((s) => { s.notes = e.target.value; }, { key: 'notes:' + slide.id })}
+      />
+    </div>
+  );
+}
+
+// ---------------- Transition / build preview on the canvas ----------------
+
+function PreviewOverlay() {
+  const token = useEditor((s) => s.previewToken);
+  const [run, setRun] = useState(0);
+  const ref = useRef<{ next(): void } | null>(null);
+  useEffect(() => { if (token) setRun(token); }, [token]);
+  const st = useEditor.getState();
+  const deck = st.deck;
+  const slide = currentSlide();
+  useEffect(() => {
+    if (!run || !deck || !slide) return;
+    const t1 = setTimeout(() => ref.current?.next(), 60);
+    const steps = slide.animations.filter((a) => a.trigger === 'click').length;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let at = 60 + slide.transition.duration + 250;
+    for (let i = 0; i < steps; i++) { timers.push(setTimeout(() => ref.current?.next(), at)); at += 1200; }
+    const total = at + slide.animations.reduce((m, a) => Math.max(m, a.duration + a.delay), 0) + 600;
+    const t2 = setTimeout(() => setRun(0), total);
+    return () => { clearTimeout(t1); clearTimeout(t2); timers.forEach(clearTimeout); };
+  }, [run]); // eslint-disable-line
+  if (!run || !deck || !slide) return null;
+  const idx = deck.slides.indexOf(slide);
+  const prev = deck.slides[idx - 1];
+  const mini = { ...deck, slides: prev ? [{ ...prev, hidden: false, animations: [] }, { ...slide, hidden: false }] : [{ ...slide, hidden: false }], settings: { ...deck.settings, loop: false } };
+  const rect = document.querySelector('.canvas-slide')?.getBoundingClientRect();
+  if (!rect) return null;
+  return (
+    <div className="preview-overlay" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onClick={() => setRun(0)}>
+      <Player key={run} ref={ref as never} deck={mini} interactive={false} startIndex={0} />
+    </div>
+  );
+}
+
+// ---------------- Shell ----------------
+
+export function Editor() {
+  const navigator = useEditor((s) => s.navigator);
+  const notes = useEditor((s) => s.notes);
+  const playing = useUI((s) => s.playing);
+  const share = useUI((s) => s.share);
+  const printing = useUI((s) => s.printing);
+  const shortcuts = useUI((s) => s.shortcuts);
+  useAutosave();
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (handleEditorKey(e)) { e.preventDefault(); e.stopPropagation(); } };
+    const isField = (t: EventTarget | null) => { const el = t as HTMLElement | null; return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable); };
+    const onCopy = (e: ClipboardEvent) => { if (isField(e.target) || useUI.getState().playing) return; if (copySelectionTo(e.clipboardData)) e.preventDefault(); };
+    const onCut = (e: ClipboardEvent) => { if (isField(e.target) || useUI.getState().playing) return; if (copySelectionTo(e.clipboardData)) { e.preventDefault(); if (useEditor.getState().selection.length) deleteSelection(); } };
+    const onPaste = (e: ClipboardEvent) => { if (isField(e.target) || useUI.getState().playing) return; e.preventDefault(); handlePaste(e.clipboardData); };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCut);
+    document.addEventListener('paste', onPaste);
+    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('copy', onCopy); document.removeEventListener('cut', onCut); document.removeEventListener('paste', onPaste); };
+  }, []);
+
+  return (
+    <div className="editor">
+      <MenuBar />
+      <Toolbar />
+      <div className="editor-body">
+        {navigator && <Navigator />}
+        <main className="editor-main">
+          <Canvas />
+          {notes && <NotesPanel />}
+        </main>
+        <Inspector />
+      </div>
+      <PreviewOverlay />
+      {playing && <Slideshow start={playing.start} presenter={playing.presenter} onExit={() => useUI.setState({ playing: null })} />}
+      {share && <ShareSheet onClose={() => useUI.setState({ share: false })} />}
+      {printing && <PrintView onDone={() => useUI.setState({ printing: false })} />}
+      {shortcuts && <ShortcutsSheet onClose={() => useUI.setState({ shortcuts: false })} />}
+    </div>
+  );
+}

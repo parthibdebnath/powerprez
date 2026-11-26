@@ -1,0 +1,687 @@
+import type { Draft } from 'immer';
+import type {
+  SlideElement, Slide, Deck, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
+} from '../model/types';
+import {
+  useEditor, update, updateSlide, select, currentSlide, findSlide, toast, selectedElements, setSlide, updateElements,
+} from '../store/editor';
+import {
+  makeText, makeShape, makeLine, makeImage, makeTable, makeChart, makeMedia, makeSlide, makeAnimation,
+  cloneWithNewIds, DEFAULT_TRANSITION, TRANSITION_DEFAULT_DURATION, textBody,
+} from '../model/defaults';
+import { uid, unionBox, aabb, textToHtml, escapeHtml, rotatePt } from '../model/util';
+import { importImage, importMedia, pickFiles } from '../io/images';
+import { sanitizeHtml } from '../render/sanitize';
+import { stripInline, setListType } from './textOps';
+import { THEMES } from '../model/themes';
+
+const S = () => useEditor.getState();
+const deck = () => S().deck!;
+
+// ============================================================================
+// Insert
+// ============================================================================
+
+export function insertElements(els: SlideElement[], opts: { select?: boolean; slideId?: ID } = {}) {
+  const slideId = opts.slideId ?? S().slideId;
+  update((d) => {
+    const s = findSlide(d, slideId);
+    if (s) s.elements.push(...(els as Draft<SlideElement>[]));
+  });
+  if (opts.select !== false) useEditor.setState({ selection: els.map((e) => e.id), editingId: null });
+}
+
+function centered<T extends SlideElement>(el: T): T {
+  const d = deck();
+  el.x = Math.round((d.width - el.w) / 2);
+  el.y = Math.round((d.height - el.h) / 2);
+  return el;
+}
+
+/** Offset new objects so repeated inserts don't stack exactly. */
+function cascade<T extends SlideElement>(el: T): T {
+  const slide = currentSlide();
+  let n = 0;
+  while (slide?.elements.some((e) => Math.abs(e.x - el.x) < 2 && Math.abs(e.y - el.y) < 2) && n < 20) { el.x += 30; el.y += 30; n++; }
+  return el;
+}
+
+export function insertTextBox() {
+  const el = cascade(centered(makeText('Text', { w: 600, h: 70 }, { fontSize: 48 })));
+  insertElements([el]);
+  useEditor.setState({ editingId: el.id });
+}
+
+export function insertShape(kind: ShapeKind) {
+  const w = kind.startsWith('arrow') || kind === 'chevron' || kind === 'homePlate' ? 420 : 320;
+  const h = kind.startsWith('arrow') && kind !== 'arrowUp' && kind !== 'arrowDown' ? 220 : 320;
+  const el = makeShape(kind, { w: kind === 'arrowUp' || kind === 'arrowDown' ? 220 : w, h: kind === 'arrowUp' || kind === 'arrowDown' ? 420 : h });
+  insertElements([cascade(centered(el))]);
+}
+
+export function insertLine(kind: 'line' | 'arrow' | 'double' | 'curve' = 'line') {
+  const el = makeLine({ w: 500, h: 0, endArrow: kind === 'line' || kind === 'curve' ? 'none' : 'arrow', startArrow: kind === 'double' ? 'arrow' : 'none', curve: kind === 'curve' ? 0.4 : 0 });
+  insertElements([cascade(centered(el))]);
+}
+
+export function insertTable(rows = 4, cols = 4) {
+  insertElements([centered(makeTable(rows, cols))]);
+}
+
+export function insertChart(type: ChartType = 'column') {
+  const el = makeChart(type);
+  if (type === 'pie' || type === 'doughnut') {
+    el.categories = ['Alpha', 'Beta', 'Gamma', 'Delta'];
+    el.series = [{ name: 'Share', values: [42, 26, 18, 14] }];
+    el.w = 800; el.h = 700; el.options.legend = 'right'; el.options.dataLabels = true;
+  }
+  insertElements([centered(el)]);
+}
+
+function registerAsset(a: Asset) {
+  update((d) => { d.assets[a.id] = a; }, { history: false });
+}
+
+/** Fit an image of w×h into at most frac of the slide. */
+function fitSize(w: number, h: number, frac = 0.7) {
+  const d = deck();
+  const s = Math.min(1, (d.width * frac) / w, (d.height * frac) / h);
+  return { w: Math.round(w * s), h: Math.round(h * s) };
+}
+
+export async function insertImageFiles(files: File[], at?: { x: number; y: number }) {
+  const imgs = files.filter((f) => f.type.startsWith('image/'));
+  const media = files.filter((f) => f.type.startsWith('video/') || f.type.startsWith('audio/'));
+  const els: SlideElement[] = [];
+  for (const f of imgs) {
+    try {
+      const a = await importImage(f, f.name);
+      registerAsset(a);
+      // Dropping onto a media placeholder replaces it.
+      const { w, h } = fitSize(a.width || 800, a.height || 600);
+      const el = makeImage(a.id, w, h, { name: f.name.replace(/\.[^.]+$/, '') || 'Image' });
+      if (at) { el.x = Math.round(at.x - w / 2); el.y = Math.round(at.y - h / 2); } else centered(el);
+      els.push(cascade(el));
+    } catch (e) {
+      console.error(e);
+      toast(`Couldn't import “${f.name}”`);
+    }
+  }
+  for (const f of media) {
+    const a = await importMedia(f);
+    registerAsset(a);
+    const kind = f.type.startsWith('audio/') ? 'audio' : 'video';
+    const size = kind === 'video' ? fitSize(a.width || 1280, a.height || 720, 0.6) : { w: 600, h: 96 };
+    const el = makeMedia(kind, { assetId: a.id, name: f.name.replace(/\.[^.]+$/, ''), ...size });
+    els.push(cascade(centered(el)));
+  }
+  if (els.length) {
+    // Replace a selected media placeholder with the first image.
+    const ph = selectedElements().find((e) => e.placeholder === 'media');
+    if (ph && els[0].type === 'image' && els.length === 1) {
+      const img = els[0];
+      const a = deck().assets[img.assetId];
+      const ar = (a?.width || 1) / (a?.height || 1), par = ph.w / ph.h;
+      const crop = ar > par ? { l: (1 - par / ar) / 2, r: (1 - par / ar) / 2, t: 0, b: 0 } : { t: (1 - ar / par) / 2, b: (1 - ar / par) / 2, l: 0, r: 0 };
+      const repl = { ...img, x: ph.x, y: ph.y, w: ph.w, h: ph.h, crop, id: ph.id, placeholder: undefined };
+      update((d) => {
+        const s = findSlide(d, S().slideId)!;
+        const i = s.elements.findIndex((e) => e.id === ph.id);
+        if (i >= 0) s.elements[i] = repl as Draft<SlideElement>;
+      });
+      select([repl.id]);
+      return;
+    }
+    insertElements(els);
+  }
+}
+
+export async function chooseImage() {
+  const files = await pickFiles('image/*');
+  if (files.length) await insertImageFiles(files);
+}
+
+export async function chooseMedia() {
+  const files = await pickFiles('video/*,audio/*');
+  if (files.length) await insertImageFiles(files);
+}
+
+export function insertEmbed(url: string) {
+  insertElements([centered(makeMedia('embed', { url, w: 1280, h: 720, name: 'Online Video' }))]);
+}
+
+export async function insertImageFromUrl(url: string) {
+  try {
+    const res = await fetch(url, { mode: 'cors' });
+    if (!res.ok) throw new Error(String(res.status));
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) throw new Error('not an image');
+    const f = new File([blob], url.split('/').pop()?.split('?')[0] || 'image', { type: blob.type });
+    await insertImageFiles([f]);
+  } catch {
+    toast('That image could not be downloaded (the site may block it). Try saving it and dragging it in.');
+  }
+}
+
+// ============================================================================
+// Selection-level edits
+// ============================================================================
+
+export function deleteSelection() {
+  const { selection, slideId } = S();
+  if (!selection.length) return;
+  const ids = new Set(selection);
+  update((d) => {
+    const s = findSlide(d, slideId);
+    if (!s) return;
+    s.elements = s.elements.filter((e) => !ids.has(e.id) || e.locked);
+    s.animations = s.animations.filter((a) => s.elements.some((e) => e.id === a.elementId));
+  });
+  select([]);
+}
+
+export function duplicateSelection(offset = 30) {
+  const els = selectedElements();
+  if (!els.length) return;
+  const copies = els.map((e) => { const c = cloneWithNewIds(e); c.x += offset; c.y += offset; c.locked = false; return c; });
+  insertElements(copies);
+}
+
+export function selectAll() {
+  const s = currentSlide();
+  if (s) select(s.elements.filter((e) => !e.locked).map((e) => e.id));
+}
+
+export function nudge(dx: number, dy: number) {
+  const ids = selectedElements().filter((e) => !e.locked).map((e) => e.id);
+  updateElements(ids, (e) => { e.x += dx; e.y += dy; }, { key: 'nudge' });
+}
+
+export function setLocked(v: boolean) {
+  updateElements(S().selection, (e) => { e.locked = v; });
+}
+
+export function flip(axis: 'h' | 'v') {
+  updateElements(S().selection, (e) => {
+    if (e.type === 'line') {
+      if (axis === 'h') { e.x1 = 1 - e.x1; e.x2 = 1 - e.x2; } else { e.y1 = 1 - e.y1; e.y2 = 1 - e.y2; }
+      return;
+    }
+    if (axis === 'h') e.flipH = !e.flipH; else e.flipV = !e.flipV;
+  });
+}
+
+export function rotateBy(deg: number) {
+  updateElements(S().selection, (e) => { e.rot = (((e.rot + deg) % 360) + 360) % 360; });
+}
+
+// ---------------- Z-order ----------------
+
+export function arrange(op: 'front' | 'back' | 'forward' | 'backward') {
+  const { selection, slideId } = S();
+  if (!selection.length) return;
+  const sel = new Set(selection);
+  update((d) => {
+    const s = findSlide(d, slideId)!;
+    const els = s.elements;
+    if (op === 'front') s.elements = [...els.filter((e) => !sel.has(e.id)), ...els.filter((e) => sel.has(e.id))];
+    else if (op === 'back') s.elements = [...els.filter((e) => sel.has(e.id)), ...els.filter((e) => !sel.has(e.id))];
+    else if (op === 'forward') {
+      for (let i = els.length - 2; i >= 0; i--) if (sel.has(els[i].id) && !sel.has(els[i + 1].id)) [els[i], els[i + 1]] = [els[i + 1], els[i]];
+    } else {
+      for (let i = 1; i < els.length; i++) if (sel.has(els[i].id) && !sel.has(els[i - 1].id)) [els[i], els[i - 1]] = [els[i - 1], els[i]];
+    }
+  });
+}
+
+// ---------------- Align / distribute ----------------
+
+export type AlignOp = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
+
+export function align(op: AlignOp, toSlide?: boolean) {
+  const els = selectedElements().filter((e) => !e.locked);
+  if (!els.length) return;
+  const d = deck();
+  const ref = els.length === 1 || toSlide ? { x: 0, y: 0, w: d.width, h: d.height } : unionBox(els)!;
+  updateElements(els.map((e) => e.id), (e) => {
+    const b = aabb(e);
+    const dx = e.x - b.x, dy = e.y - b.y;
+    if (op === 'left') e.x = ref.x + dx;
+    if (op === 'right') e.x = ref.x + ref.w - b.w + dx;
+    if (op === 'hcenter') e.x = ref.x + (ref.w - b.w) / 2 + dx;
+    if (op === 'top') e.y = ref.y + dy;
+    if (op === 'bottom') e.y = ref.y + ref.h - b.h + dy;
+    if (op === 'vcenter') e.y = ref.y + (ref.h - b.h) / 2 + dy;
+    e.x = Math.round(e.x * 10) / 10; e.y = Math.round(e.y * 10) / 10;
+  });
+}
+
+export function distribute(axis: 'h' | 'v') {
+  const els = selectedElements().filter((e) => !e.locked);
+  if (els.length < 3) { toast('Select three or more objects to distribute.'); return; }
+  const boxes = els.map((e) => ({ e, b: aabb(e) })).sort((a, b) => (axis === 'h' ? a.b.x - b.b.x : a.b.y - b.b.y));
+  const first = boxes[0].b, last = boxes[boxes.length - 1].b;
+  const total = boxes.reduce((s, x) => s + (axis === 'h' ? x.b.w : x.b.h), 0);
+  const span = axis === 'h' ? last.x + last.w - first.x : last.y + last.h - first.y;
+  const gap = (span - total) / (boxes.length - 1);
+  let pos = axis === 'h' ? first.x : first.y;
+  const target = new Map<string, number>();
+  for (const { e, b } of boxes) {
+    target.set(e.id, pos + (axis === 'h' ? e.x - b.x : e.y - b.y));
+    pos += (axis === 'h' ? b.w : b.h) + gap;
+  }
+  updateElements(els.map((e) => e.id), (e) => { if (axis === 'h') e.x = target.get(e.id)!; else e.y = target.get(e.id)!; });
+}
+
+export function matchSize(dim: 'w' | 'h' | 'both') {
+  const els = selectedElements();
+  if (els.length < 2) return;
+  const ref = els[0];
+  updateElements(els.slice(1).map((e) => e.id), (e) => { if (dim !== 'h') e.w = ref.w; if (dim !== 'w') e.h = ref.h; });
+}
+
+// ---------------- Group ----------------
+
+export function group() {
+  const { slideId } = S();
+  const els = selectedElements();
+  if (els.length < 2) return;
+  const box = unionBox(els.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h, rot: e.rot })))!;
+  const g: GroupElement = {
+    id: uid(), name: 'Group', type: 'group', x: box.x, y: box.y, w: box.w, h: box.h, rot: 0, opacity: 1, shadow: null,
+    cw: box.w, ch: box.h,
+    children: els.map((e) => ({ ...e, x: e.x - box.x, y: e.y - box.y })),
+  };
+  const ids = new Set(els.map((e) => e.id));
+  update((d) => {
+    const s = findSlide(d, slideId)!;
+    const idx = Math.max(...s.elements.map((e, i) => (ids.has(e.id) ? i : -1)));
+    const rest = s.elements.filter((e) => !ids.has(e.id));
+    const insertAt = idx - (s.elements.length - rest.length) + 1;
+    rest.splice(insertAt, 0, g as Draft<GroupElement>);
+    s.elements = rest;
+    // Builds on children move to the group
+    s.animations = s.animations.filter((a) => !ids.has(a.elementId));
+  });
+  select([g.id]);
+}
+
+export function ungroup() {
+  const { slideId } = S();
+  const groups = selectedElements().filter((e): e is GroupElement => e.type === 'group');
+  if (!groups.length) return;
+  const newSel: string[] = [];
+  update((d) => {
+    const s = findSlide(d, slideId)!;
+    for (const g of groups) {
+      const i = s.elements.findIndex((e) => e.id === g.id);
+      const sx = g.w / (g.cw || g.w), sy = g.h / (g.ch || g.h);
+      const c = { x: g.x + g.w / 2, y: g.y + g.h / 2 };
+      const kids = g.children.map((k) => {
+        const kw = k.w * sx, kh = k.h * sy;
+        let kx = g.x + k.x * sx, ky = g.y + k.y * sy;
+        if (g.rot) {
+          const kc = rotatePt({ x: kx + kw / 2, y: ky + kh / 2 }, c, g.rot);
+          kx = kc.x - kw / 2; ky = kc.y - kh / 2;
+        }
+        newSel.push(k.id);
+        return { ...k, x: kx, y: ky, w: kw, h: kh, rot: ((k.rot + g.rot) % 360 + 360) % 360, opacity: k.opacity * g.opacity };
+      });
+      s.elements.splice(i, 1, ...(kids as Draft<SlideElement>[]));
+      s.animations = s.animations.filter((a) => a.elementId !== g.id);
+    }
+  });
+  select(newSel);
+}
+
+// ============================================================================
+// Clipboard
+// ============================================================================
+
+interface ClipPayload { kind: 'elements' | 'slides'; elements?: SlideElement[]; slides?: Slide[]; assets: Record<string, Asset>; animations?: Animation[]; srcSlide?: string; id: string }
+const CLIP_KEY = 'pp.clipboard';
+let memClip: ClipPayload | null = null;
+
+function assetsFor(els: SlideElement[], d: Deck): Record<string, Asset> {
+  const out: Record<string, Asset> = {};
+  const visit = (e: SlideElement) => {
+    if (e.type === 'image' && d.assets[e.assetId]) out[e.assetId] = d.assets[e.assetId];
+    if (e.type === 'media') { if (e.assetId && d.assets[e.assetId]) out[e.assetId] = d.assets[e.assetId]; if (e.posterAssetId && d.assets[e.posterAssetId]) out[e.posterAssetId] = d.assets[e.posterAssetId]; }
+    if ((e.type === 'shape' || e.type === 'text') && e.fill.type === 'image' && d.assets[e.fill.assetId]) out[e.fill.assetId] = d.assets[e.fill.assetId];
+    if (e.type === 'group') e.children.forEach(visit);
+  };
+  els.forEach(visit);
+  return out;
+}
+
+function storeClip(p: ClipPayload) {
+  memClip = p;
+  try { localStorage.setItem(CLIP_KEY, JSON.stringify(p)); } catch { /* too big */ }
+}
+
+export function copySelectionTo(dt: DataTransfer | null): boolean {
+  const s = S();
+  if (s.editingId) return false;
+  const d = s.deck!;
+  const els = selectedElements();
+  const id = uid();
+  if (els.length) {
+    const slide = currentSlide()!;
+    const ids = new Set(els.map((e) => e.id));
+    storeClip({ kind: 'elements', elements: els, assets: assetsFor(els, d), animations: slide.animations.filter((a) => ids.has(a.elementId)), srcSlide: slide.id, id });
+    const text = els.map((e) => (e.type === 'text' || e.type === 'shape') && e.text ? (e.text.html.replace(/<\/(p|li)>/g, '\n').replace(/<[^>]+>/g, '')) : '').filter(Boolean).join('\n');
+    dt?.setData('text/plain', text || ' ');
+    dt?.setData('text/html', `<span data-pp-clip="${id}">${escapeHtml(text)}</span>`);
+    return true;
+  }
+  const slides = (s.slideSelection.length ? s.slideSelection : [s.slideId]).map((sid) => d.slides.find((x) => x.id === sid)!).filter(Boolean);
+  storeClip({ kind: 'slides', slides, assets: assetsFor(slides.flatMap((x) => x.elements), d), id });
+  dt?.setData('text/plain', `${slides.length} slide${slides.length > 1 ? 's' : ''}`);
+  dt?.setData('text/html', `<span data-pp-clip="${id}"></span>`);
+  return true;
+}
+
+function readClip(id?: string | null): ClipPayload | null {
+  if (memClip && (!id || memClip.id === id)) return memClip;
+  try {
+    const p = JSON.parse(localStorage.getItem(CLIP_KEY) || 'null') as ClipPayload | null;
+    if (p && (!id || p.id === id)) return p;
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function pastePayload(p: ClipPayload) {
+  const s = S();
+  update((d) => { for (const [k, a] of Object.entries(p.assets)) if (!d.assets[k]) d.assets[k] = a; }, { history: false });
+  if (p.kind === 'slides' && p.slides) {
+    const at = s.deck!.slides.findIndex((x) => x.id === s.slideId) + 1;
+    const copies = p.slides.map((sl) => ({ ...structuredClone(sl), id: uid() }));
+    update((d) => { d.slides.splice(at, 0, ...(copies as Draft<Slide>[])); });
+    setSlide(copies[0].id);
+    useEditor.setState({ slideSelection: copies.map((c) => c.id) });
+    return;
+  }
+  if (!p.elements?.length) return;
+  const slide = currentSlide()!;
+  const existing = new Set(slide.elements.map((e) => e.id));
+  // Same ids on a different slide are kept so the objects Morph between slides (like PowerPoint).
+  const clash = p.elements.some((e) => existing.has(e.id));
+  const idMap = new Map<string, string>();
+  const els = p.elements.map((e) => {
+    if (!clash) return structuredClone(e);
+    const c = cloneWithNewIds(e);
+    idMap.set(e.id, c.id);
+    c.x += 30; c.y += 30;
+    return c;
+  });
+  insertElements(els);
+  if (p.animations?.length && p.srcSlide !== slide.id) {
+    updateSlide((sl) => { for (const a of p.animations!) sl.animations.push({ ...a, id: uid(), elementId: idMap.get(a.elementId) || a.elementId }); });
+  }
+}
+
+export async function handlePaste(dt: DataTransfer | null) {
+  const s = S();
+  if (!s.deck) return;
+  const files = Array.from(dt?.files || []);
+  if (files.length) { await insertImageFiles(files); return; }
+  const html = dt?.getData('text/html') || '';
+  const m = html.match(/data-pp-clip="([\w]+)"/);
+  if (m) { const p = readClip(m[1]); if (p) { pastePayload(p); return; } }
+  const text = dt?.getData('text/plain') || '';
+  if (/^https?:\/\/\S+$/i.test(text.trim())) {
+    const u = text.trim();
+    if (/youtube\.com|youtu\.be|vimeo\.com/.test(u)) { insertEmbed(u); return; }
+    if (/\.(png|jpe?g|gif|webp|svg|avif)(\?|$)/i.test(u)) { await insertImageFromUrl(u); return; }
+  }
+  if (html.trim() || text.trim()) {
+    const body = html.trim() ? sanitizeHtml(html, { keepStyles: false }) : textToHtml(text);
+    const el = makeText('', { w: 1000, h: 80 }, { fontSize: 40 });
+    el.text = textBody(body, { fontSize: 40 });
+    insertElements([cascade(centered(el))]);
+  }
+}
+
+export function pasteFromMenu() {
+  // Menu-invoked paste can't read DataTransfer without permission; try the async API, fall back to internal clipboard.
+  const p = readClip();
+  if (navigator.clipboard?.read) {
+    navigator.clipboard.read().then(async (items) => {
+      for (const it of items) {
+        const img = it.types.find((t) => t.startsWith('image/'));
+        if (img) { const b = await it.getType(img); await insertImageFiles([new File([b], 'Pasted Image', { type: img })]); return; }
+        if (it.types.includes('text/html')) {
+          const html = await (await it.getType('text/html')).text();
+          const m = html.match(/data-pp-clip="([\w]+)"/);
+          if (m) { const q = readClip(m[1]); if (q) { pastePayload(q); return; } }
+        }
+      }
+      if (p) pastePayload(p);
+    }).catch(() => { if (p) pastePayload(p); });
+  } else if (p) pastePayload(p);
+}
+
+// ============================================================================
+// Text formatting for whole boxes
+// ============================================================================
+
+export function setTextStyle(patch: Partial<TextStyle>, key?: string) {
+  const props = Object.keys(patch);
+  updateElements(S().selection, (e) => {
+    const apply = (t: Draft<{ html: string; style: TextStyle }>) => {
+      Object.assign(t.style, patch);
+      t.html = stripInline(t.html, props);
+    };
+    if (e.type === 'text') apply(e.text);
+    else if (e.type === 'shape' && e.text) apply(e.text);
+    else if (e.type === 'table') {
+      if (patch.fontFamily) e.style.fontFamily = patch.fontFamily;
+      if (patch.fontSize) e.style.fontSize = patch.fontSize;
+      if (patch.color) e.style.color = patch.color;
+      if (patch.align) e.cells.forEach((r) => r.forEach((c) => { c.align = patch.align; }));
+    } else if (e.type === 'chart') {
+      if (patch.fontFamily) e.options.fontFamily = patch.fontFamily;
+      if (patch.fontSize) e.options.fontSize = patch.fontSize;
+      if (patch.color) e.options.color = patch.color;
+    }
+  }, { key });
+}
+
+export function setList(type: 'none' | 'ul' | 'ol') {
+  updateElements(S().selection, (e) => {
+    if (e.type === 'text') e.text.html = setListType(e.text.html, type);
+    else if (e.type === 'shape' && e.text) e.text.html = setListType(e.text.html, type);
+  });
+}
+
+// ---------------- Format painter ----------------
+
+let styleClip: Partial<SlideElement> | null = null;
+export function copyStyle() {
+  const e = selectedElements()[0];
+  if (!e) return;
+  const st: Record<string, unknown> = { opacity: e.opacity, shadow: e.shadow };
+  if (e.type === 'shape' || e.type === 'text') { st.fill = e.fill; st.stroke = e.stroke; st.textStyle = e.text?.style; }
+  if (e.type === 'image') { st.stroke = e.stroke; st.radius = e.radius; st.filters = e.filters; }
+  if (e.type === 'line') { st.stroke = e.stroke; st.startArrow = e.startArrow; st.endArrow = e.endArrow; }
+  styleClip = st as Partial<SlideElement>;
+  toast('Style copied');
+}
+export function pasteStyle() {
+  if (!styleClip) return;
+  const st = styleClip as Record<string, unknown>;
+  updateElements(S().selection, (e) => {
+    e.opacity = st.opacity as number; e.shadow = st.shadow as never;
+    if ((e.type === 'shape' || e.type === 'text') && st.fill) {
+      e.fill = structuredClone(st.fill) as never;
+      e.stroke = structuredClone(st.stroke) as never;
+      if (st.textStyle && e.text) { Object.assign(e.text.style, st.textStyle); e.text.html = stripInline(e.text.html, Object.keys(st.textStyle as object)); }
+    }
+    if (e.type === 'image' && 'radius' in st) { e.stroke = structuredClone(st.stroke) as never; e.radius = st.radius as number; e.filters = st.filters as never; }
+    if (e.type === 'line' && st.stroke) { e.stroke = structuredClone(st.stroke) as never; e.startArrow = st.startArrow as never; e.endArrow = st.endArrow as never; }
+  });
+}
+export const hasStyleClip = () => !!styleClip;
+
+// ============================================================================
+// Slides
+// ============================================================================
+
+export function addSlide(layoutId?: string) {
+  const s = S();
+  const d = s.deck!;
+  const cur = currentSlide();
+  const layout = layoutId || (cur?.layout && cur.layout !== 'title' ? cur.layout : 'titleBullets');
+  const sl = makeSlide(layout, d.width, d.height, d.theme);
+  const at = d.slides.findIndex((x) => x.id === s.slideId) + 1;
+  update((dd) => { dd.slides.splice(at, 0, sl as Draft<Slide>); });
+  setSlide(sl.id);
+}
+
+/** Duplicate slides keeping element ids — the basis for Morph. */
+export function duplicateSlides(ids?: string[]) {
+  const s = S();
+  const list = ids ?? (s.slideSelection.length ? s.slideSelection : [s.slideId]);
+  const d = s.deck!;
+  const sorted = list.map((id) => d.slides.findIndex((x) => x.id === id)).filter((i) => i >= 0).sort((a, b) => a - b);
+  if (!sorted.length) return;
+  const copies = sorted.map((i) => ({ ...structuredClone(d.slides[i]), id: uid() }));
+  update((dd) => { dd.slides.splice(sorted[sorted.length - 1] + 1, 0, ...(copies as Draft<Slide>[])); });
+  setSlide(copies[0].id);
+  useEditor.setState({ slideSelection: copies.map((c) => c.id) });
+}
+
+export function deleteSlides(ids?: string[]) {
+  const s = S();
+  const d = s.deck!;
+  const list = new Set(ids ?? (s.slideSelection.length ? s.slideSelection : [s.slideId]));
+  if (list.size >= d.slides.length) { toast('A presentation needs at least one slide.'); return; }
+  const idx = d.slides.findIndex((x) => x.id === s.slideId);
+  update((dd) => { dd.slides = dd.slides.filter((x) => !list.has(x.id)); });
+  const remaining = deck().slides;
+  setSlide(remaining[Math.min(idx, remaining.length - 1)].id);
+}
+
+export function moveSlides(ids: string[], toIndex: number) {
+  const set = new Set(ids);
+  update((d) => {
+    const moving = d.slides.filter((s) => set.has(s.id));
+    const before = d.slides.slice(0, toIndex).filter((s) => !set.has(s.id)).length;
+    const rest = d.slides.filter((s) => !set.has(s.id));
+    rest.splice(before, 0, ...moving);
+    d.slides = rest;
+  });
+}
+
+export function toggleSlideHidden(ids?: string[]) {
+  const s = S();
+  const list = new Set(ids ?? (s.slideSelection.length ? s.slideSelection : [s.slideId]));
+  const any = s.deck!.slides.some((x) => list.has(x.id) && !x.hidden);
+  update((d) => { d.slides.forEach((x) => { if (list.has(x.id)) x.hidden = any; }); });
+}
+
+export function applyLayout(layoutId: string) {
+  const d = deck();
+  const fresh = makeSlide(layoutId, d.width, d.height, d.theme);
+  updateSlide((s) => {
+    // Keep content of placeholders that exist in both; add new placeholders; keep non-placeholder content.
+    const keep = s.elements.filter((e) => !e.placeholder);
+    const byRole = new Map(s.elements.filter((e) => e.placeholder).map((e) => [e.placeholder, e]));
+    const next: SlideElement[] = [];
+    for (const f of fresh.elements) {
+      const old = f.placeholder ? byRole.get(f.placeholder) : undefined;
+      if (old && (old.type === 'text') && f.type === 'text') next.push({ ...f, id: old.id, text: { ...f.text, html: old.text.html } });
+      else next.push(f);
+      if (f.placeholder) byRole.delete(f.placeholder);
+    }
+    s.elements = [...next, ...(keep as SlideElement[])] as Draft<SlideElement>[];
+    s.layout = layoutId;
+  });
+}
+
+export function setTransition(patch: Partial<Slide['transition']>, slideIds?: string[]) {
+  const s = S();
+  const ids = slideIds ?? (s.slideSelection.length ? s.slideSelection : [s.slideId]);
+  const set = new Set(ids);
+  update((d) => {
+    d.slides.forEach((sl) => {
+      if (!set.has(sl.id)) return;
+      if (patch.type && patch.type !== sl.transition.type && patch.duration == null) {
+        sl.transition.duration = TRANSITION_DEFAULT_DURATION[patch.type] ?? 1000;
+      }
+      Object.assign(sl.transition, patch);
+    });
+  }, { key: 'transition:' + Object.keys(patch).join() });
+}
+
+export function applyTransitionToAll() {
+  const t = currentSlide()?.transition ?? DEFAULT_TRANSITION;
+  update((d) => { d.slides.forEach((s) => { s.transition = { ...t }; }); });
+  toast('Transition applied to all slides');
+}
+
+// ============================================================================
+// Animations
+// ============================================================================
+
+export function addAnimation(kind: Animation['kind'], effect: string) {
+  const els = selectedElements();
+  if (!els.length) return;
+  const added: Animation[] = els.map((e, i) => makeAnimation(e.id, kind, effect, {
+    trigger: i === 0 ? 'click' : 'with',
+    direction: effect === 'flyIn' || effect === 'flyOut' || effect === 'floatIn' ? 'down' : 'left',
+    amount: effect === 'spin' ? 360 : effect === 'growShrink' ? 1.5 : effect === 'transparency' ? 0.4 : undefined,
+    path: kind === 'motion' ? [{ x: 300, y: 0 }] : undefined,
+  }));
+  updateSlide((s) => { s.animations.push(...added); });
+  useEditor.setState({ selectedAnimId: added[0].id });
+}
+
+export function updateAnimation(id: string, patch: Partial<Animation>, key?: string) {
+  updateSlide((s) => { const a = s.animations.find((x) => x.id === id); if (a) Object.assign(a, patch); }, { key: key ?? 'anim:' + id });
+}
+
+export function removeAnimation(id: string) {
+  updateSlide((s) => { s.animations = s.animations.filter((a) => a.id !== id); });
+  if (S().selectedAnimId === id) useEditor.setState({ selectedAnimId: null });
+}
+
+export function moveAnimation(id: string, toIndex: number) {
+  updateSlide((s) => {
+    const i = s.animations.findIndex((a) => a.id === id);
+    if (i < 0) return;
+    const [a] = s.animations.splice(i, 1);
+    s.animations.splice(Math.max(0, Math.min(toIndex, s.animations.length)), 0, a);
+  });
+}
+
+// ============================================================================
+// Theme
+// ============================================================================
+
+export function setTheme(themeId: string) {
+  const t = THEMES.find((x) => x.id === themeId);
+  if (!t) return;
+  update((d) => { d.theme = structuredClone(t) as Draft<Theme>; });
+}
+
+export function setSlideSize(ratio: '16:9' | '4:3') {
+  const W = ratio === '16:9' ? 1920 : 1440;
+  const d = deck();
+  if (d.width === W) return;
+  const dx = (W - d.width) / 2;
+  update((dd) => {
+    dd.width = W;
+    dd.slides.forEach((s) => s.elements.forEach((e) => { e.x += dx; }));
+  });
+}
+
+export function setDeckSetting<K extends keyof DeckSettings>(k: K, v: DeckSettings[K]) {
+  update((d) => { d.settings[k] = v; });
+}
+
+export const updateDeck = update;
+
+export function renameSelection(name: string) {
+  updateElements(S().selection, (e) => { e.name = name; });
+}

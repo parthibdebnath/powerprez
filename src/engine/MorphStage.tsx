@@ -1,0 +1,725 @@
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Slide, SlideElement, Theme, MorphMode, ShapeElement, ImageElement, LineElement, ChartElement, TextBody, Fill } from '../model/types';
+import { matchElements, textOf } from './match';
+import {
+  boxOf, lerpBox, boxTransform, paintOf, paintsCompatible, alignPaints, lerpPaint, strokeOf, lerpStroke,
+  shadowOf, lerpShadow, shadowCssFilter, sampleShape, alignSamples, samplesPath, type BoxState, type PaintState,
+} from './interp';
+import { easing as getEasing } from './easing';
+import { shapePath, textInset, EVENODD } from '../model/shapes';
+import { ElementContent, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
+import { ChartView } from '../render/ChartView';
+import { TextView } from '../render/TextView';
+import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
+import { dashArray, linearEndpoints } from '../render/fill';
+import { lerp, clamp, mixColor, resolveColor } from '../model/util';
+import { useAssetUrl } from '../render/useAsset';
+
+// ============================================================================
+// Morph transition.
+//
+// The stage renders one item per matched pair / unmatched element and then
+// drives everything from a single rAF ticker with direct DOM writes, so the
+// per-frame cost is a handful of style/attribute updates — no React renders,
+// no layout of unrelated content. Time is wall-clock based: on a slow machine
+// frames drop but the transition never runs long.
+// ============================================================================
+
+type FrameFn = (e: number, p: number) => void;
+const FrameCtx = createContext<{ add(fn: FrameFn): () => void } | null>(null);
+
+function useFrame(fn: FrameFn) {
+  const ctx = useContext(FrameCtx)!;
+  const ref = useRef(fn);
+  ref.current = fn;
+  useLayoutEffect(() => {
+    const call: FrameFn = (e, p) => ref.current(e, p);
+    return ctx.add(call);
+  }, [ctx]);
+}
+
+const fadeOut = (p: number) => 1 - clamp(p / 0.7, 0, 1);
+const fadeIn = (p: number) => clamp((p - 0.3) / 0.7, 0, 1);
+const smooth = (x: number) => x * x * (3 - 2 * x);
+const cross = (e: number) => smooth(clamp((e - 0.2) / 0.6, 0, 1)); // crossfade weight for B
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+// ---------------- Text helpers ----------------
+
+function textBodyOf(e: SlideElement): { body: TextBody; inset: [number, number, number, number] } | null {
+  if (e.type === 'text') return htmlToHasText(e.text.html) ? { body: e.text, inset: [0, 0, 0, 0] } : null;
+  if (e.type === 'shape' && e.text && htmlToHasText(e.text.html)) return { body: e.text, inset: textInset(e.shape) };
+  return null;
+}
+function htmlToHasText(html: string) { return /[^\s]/.test(html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ')); }
+
+function anchorOf(b: TextBody): [number, number] {
+  const ax = b.style.align === 'center' ? 0.5 : b.style.align === 'right' ? 1 : 0;
+  const ay = b.vAlign === 'middle' ? 0.5 : b.vAlign === 'bottom' ? 1 : 0;
+  return [ax, ay];
+}
+
+/** Geometry spec of the visible "body" of an element (shape outline / text box background). */
+interface Geom { kind: ShapeElement['shape']; adj: number; fill: Fill; stroke: ShapeElement['stroke'] }
+function geomOf(e: SlideElement): Geom | null {
+  if (e.type === 'shape') return { kind: e.shape, adj: e.adj, fill: e.fill, stroke: e.stroke };
+  if (e.type === 'text' && (e.fill.type !== 'none' || (e.stroke && e.stroke.width > 0))) return { kind: 'rect', adj: 0, fill: e.fill, stroke: e.stroke };
+  return null;
+}
+
+// ============================================================================
+// Token (words / characters) measurement
+// ============================================================================
+
+interface Token { text: string; x: number; y: number; w: number; h: number; css: string; color: string; elId: string; idx: number; key: string }
+
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new (Intl as unknown as { Segmenter: new (l?: string, o?: object) => { segment(s: string): Iterable<{ segment: string; index: number }> } }).Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+function measureTokens(root: HTMLElement, elId: string, mode: MorphMode, W: number): Token[] | null {
+  const host = root.querySelector(`[data-el="${CSS.escape(elId)}"]`);
+  const tb = host?.querySelector('.tb') as HTMLElement | null;
+  if (!tb) return null;
+  const rr = root.getBoundingClientRect();
+  const scale = rr.width / W;
+  if (!scale) return null;
+  const out: Token[] = [];
+  const walker = document.createTreeWalker(tb, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let n: Node | null;
+  let idx = 0;
+  const styleCache = new Map<Element, { css: string; color: string }>();
+  while ((n = walker.nextNode())) {
+    const s = n.textContent || '';
+    if (!s.trim()) continue;
+    const parent = n.parentElement!;
+    let st = styleCache.get(parent);
+    if (!st) {
+      const cs = getComputedStyle(parent);
+      const zoom = Number((cs as unknown as { zoom: string }).zoom) || 1;
+      st = {
+        css: `font-family:${cs.fontFamily};font-size:${parseFloat(cs.fontSize) * (zoom === 1 ? 1 : zoom)}px;font-weight:${cs.fontWeight};font-style:${cs.fontStyle};letter-spacing:${cs.letterSpacing};text-transform:${cs.textTransform};text-decoration:${cs.textDecorationLine};font-variation-settings:${cs.fontVariationSettings};font-feature-settings:${cs.fontFeatureSettings}`,
+        color: cs.color,
+      };
+      styleCache.set(parent, st);
+    }
+    // Split into tokens
+    const parts: { t: string; i: number }[] = [];
+    if (mode === 'words') {
+      const re = /\S+/g; let m: RegExpExecArray | null;
+      while ((m = re.exec(s))) parts.push({ t: m[0], i: m.index });
+    } else if (segmenter) {
+      for (const g of segmenter.segment(s)) if (g.segment.trim()) parts.push({ t: g.segment, i: g.index });
+    } else {
+      for (let i = 0; i < s.length; i++) if (s[i].trim()) parts.push({ t: s[i], i });
+    }
+    for (const p of parts) {
+      range.setStart(n, p.i);
+      range.setEnd(n, p.i + p.t.length);
+      const rects = range.getClientRects();
+      if (!rects.length) continue;
+      const r = rects[0];
+      if (r.width === 0 && r.height === 0) continue;
+      out.push({
+        text: p.t, x: (r.left - rr.left) / scale, y: (r.top - rr.top) / scale, w: r.width / scale, h: r.height / scale,
+        css: st.css, color: st.color, elId, idx: idx++, key: '',
+      });
+      if (out.length > 2500) return null;
+    }
+  }
+  return out;
+}
+
+function lcsPairs(a: Token[], b: Token[]): [number, number][] {
+  const n = a.length, m = b.length;
+  if (!n || !m || n * m > 300000) return [];
+  const dp = new Uint16Array((n + 1) * (m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    dp[i * (m + 1) + j] = a[i].text === b[j].text ? dp[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(dp[(i + 1) * (m + 1) + j], dp[i * (m + 1) + j + 1]);
+  }
+  const res: [number, number][] = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i].text === b[j].text) { res.push([i, j]); i++; j++; }
+    else if (dp[(i + 1) * (m + 1) + j] >= dp[i * (m + 1) + j + 1]) i++;
+    else j++;
+  }
+  return res;
+}
+
+// ============================================================================
+// Plan
+// ============================================================================
+
+type Item =
+  | { kind: 'pair'; key: string; a: SlideElement; b: SlideElement; tokenText: boolean }
+  | { kind: 'out'; key: string; a: SlideElement; tokenText: boolean }
+  | { kind: 'in'; key: string; b: SlideElement; tokenText: boolean }
+  | { kind: 'tokens'; key: string; list: TokenAnim[] };
+
+interface TokenAnim { a: Token | null; b: Token | null; fromBox?: [BoxState, BoxState] | null }
+
+function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot: HTMLElement | null, toRoot: HTMLElement | null, fromHidden?: Set<string> | null, toHidden?: Set<string> | null): Item[] {
+  const A = from.elements.filter((e) => !e.hidden && !fromHidden?.has(e.id));
+  const B = to.elements.filter((e) => !e.hidden && !toHidden?.has(e.id));
+  const { pairs, outs, ins } = matchElements(A, B);
+
+  const tokenMode = mode !== 'objects' && fromRoot && toRoot;
+  const tokenEls = new Set<string>(); // "a:id" / "b:id" whose text is tokenized
+  const tokensByB = new Map<string, TokenAnim[]>(); // z-anchor: B element id (or 'a:'+id for outs)
+  if (tokenMode) {
+    const aTok = new Map<string, Token[]>(), bTok = new Map<string, Token[]>();
+    const elig = (e: SlideElement) => !!textBodyOf(e) && !e.rot && !e.flipH && !e.flipV;
+    for (const [a, b] of pairs) {
+      if (elig(a) && elig(b) && textOf(a) !== textOf(b)) {
+        const ta = measureTokens(fromRoot!, a.id, mode, W), tb = measureTokens(toRoot!, b.id, mode, W);
+        if (ta && tb) { aTok.set(a.id, ta); bTok.set(b.id, tb); tokenEls.add('a:' + a.id); tokenEls.add('b:' + b.id); }
+      }
+    }
+    for (const a of outs) if (elig(a)) { const t = measureTokens(fromRoot!, a.id, mode, W); if (t) { aTok.set(a.id, t); tokenEls.add('a:' + a.id); } }
+    for (const b of ins) if (elig(b)) { const t = measureTokens(toRoot!, b.id, mode, W); if (t) { bTok.set(b.id, t); tokenEls.add('b:' + b.id); } }
+
+    const usedA = new Set<Token>(), usedB = new Set<Token>();
+    const anims: TokenAnim[] = [];
+    // 1) in-order LCS within matched pairs
+    for (const [a, b] of pairs) {
+      const ta = aTok.get(a.id), tb = bTok.get(b.id);
+      if (!ta || !tb) continue;
+      for (const [i, j] of lcsPairs(ta, tb)) { anims.push({ a: ta[i], b: tb[j] }); usedA.add(ta[i]); usedB.add(tb[j]); }
+    }
+    // 2) global nearest matching of identical tokens (letters fly between boxes)
+    const allA = [...aTok.values()].flat().filter((t) => !usedA.has(t));
+    const allB = [...bTok.values()].flat().filter((t) => !usedB.has(t));
+    // exact text first, then case-insensitive (e.g. "Ideas" → "ideas" travels and cross-fades glyphs)
+    for (const norm of [(x: string) => x, (x: string) => x.toLocaleLowerCase().replace(/[.,;:!?…"“”'‘’)]+$/, '')]) {
+      const byText = new Map<string, Token[]>();
+      for (const t of allB) if (!usedB.has(t)) { const k = norm(t.text); (byText.get(k) || byText.set(k, []).get(k)!).push(t); }
+      const cand: { a: Token; b: Token; d: number }[] = [];
+      for (const a of allA) if (!usedA.has(a)) for (const b of byText.get(norm(a.text)) || []) cand.push({ a, b, d: Math.hypot(a.x - b.x, a.y - b.y) });
+      if (cand.length > 200000) break;
+      cand.sort((x, y) => x.d - y.d);
+      for (const c of cand) if (!usedA.has(c.a) && !usedB.has(c.b)) { usedA.add(c.a); usedB.add(c.b); anims.push({ a: c.a, b: c.b }); }
+    }
+    const pairOfA = new Map(pairs.map(([a, b]) => [a.id, b])), pairOfB = new Map(pairs.map(([a, b]) => [b.id, a]));
+    for (const t of allA) if (!usedA.has(t)) {
+      const b = pairOfA.get(t.elId);
+      const a = A.find((e) => e.id === t.elId)!;
+      anims.push({ a: t, b: null, fromBox: b ? [boxOf(a), boxOf(b)] : null });
+    }
+    for (const t of allB) if (!usedB.has(t)) {
+      const a = pairOfB.get(t.elId);
+      const b = B.find((e) => e.id === t.elId)!;
+      anims.push({ a: null, b: t, fromBox: a ? [boxOf(a), boxOf(b)] : null });
+    }
+    for (const an of anims) {
+      const anchor = an.b ? an.b.elId : 'a:' + an.a!.elId;
+      (tokensByB.get(anchor) || tokensByB.set(anchor, []).get(anchor)!).push(an);
+    }
+  }
+
+  // Z-order: target order; outgoing elements slot in below the next matched element above them in A.
+  const items: { z: number; it: Item }[] = [];
+  const bIndex = new Map(B.map((b, i) => [b.id, i]));
+  const pairByA = new Map(pairs.map(([a, b]) => [a.id, b]));
+  for (const [a, b] of pairs) items.push({ z: bIndex.get(b.id)!, it: { kind: 'pair', key: 'p' + a.id + '>' + b.id, a, b, tokenText: tokenEls.has('a:' + a.id) } });
+  for (const b of ins) items.push({ z: bIndex.get(b.id)!, it: { kind: 'in', key: 'i' + b.id, b, tokenText: tokenEls.has('b:' + b.id) } });
+  A.forEach((a, i) => {
+    if (pairByA.has(a.id)) return;
+    let z = -1;
+    for (let k = i + 1; k < A.length; k++) { const m = pairByA.get(A[k].id); if (m) { z = bIndex.get(m.id)! - 0.5; break; } }
+    if (z === -1) z = B.length + 0.5;
+    items.push({ z: z + i * 1e-4, it: { kind: 'out', key: 'o' + a.id, a, tokenText: tokenEls.has('a:' + a.id) } });
+  });
+  items.sort((x, y) => x.z - y.z);
+  const out: Item[] = [];
+  for (const { it } of items) {
+    out.push(it);
+    const anchor = it.kind === 'out' ? 'a:' + it.a.id : it.kind === 'pair' ? it.b.id : it.kind === 'in' ? it.b.id : '';
+    const toks = tokensByB.get(anchor);
+    if (toks?.length) out.push({ kind: 'tokens', key: 't' + anchor, list: toks });
+  }
+  return out;
+}
+
+// ============================================================================
+// Item views
+// ============================================================================
+
+interface Ctx { theme: Theme }
+
+/** Unmatched element: fade out / in in place. */
+const FadeItem = memo(function FadeItem({ el, dir, theme, hideText }: { el: SlideElement; dir: 'in' | 'out'; theme: Theme; hideText: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFrame((_e, p) => {
+    const o = dir === 'out' ? fadeOut(p) : fadeIn(p);
+    if (ref.current) ref.current.style.opacity = String(smooth(o) * (el.opacity ?? 1));
+  });
+  return (
+    <div ref={ref} className="mo-item" style={{ transform: boxTransform(boxOf(el)), width: el.w, height: el.h }}>
+      <ElementContent el={el} theme={theme} mode="thumb" hideText={hideText} />
+      {hideText && <MarkerLayer el={el} theme={theme} />}
+    </div>
+  );
+});
+
+/** List bullets for tokenized text (tokens carry only glyphs). */
+function MarkerLayer({ el, theme }: { el: SlideElement; theme: Theme }) {
+  const tb = textBodyOf(el);
+  if (!tb || !/<li/i.test(tb.body.html)) return null;
+  return (
+    <div className="markers-only" style={{ position: 'absolute', inset: 0, ['--marker-color' as string]: resolveColor(tb.body.style.color, theme) }}>
+      <TextView body={tb.body} theme={theme} w={el.w} h={el.h} inset={tb.inset} />
+    </div>
+  );
+}
+
+/** Morphing geometry: shape outline / text-box background. */
+function GeomLayer({ a, b, ga, gb, theme, frameRef }: { a: SlideElement; b: SlideElement; ga: Geom | null; gb: Geom | null; theme: Theme; frameRef: { current: ((s: BoxState, e: number) => void) | null } }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const pA = useRef<SVGPathElement>(null);
+  const pB = useRef<SVGPathElement>(null);
+  const gradRef = useRef<SVGLinearGradientElement & SVGRadialGradientElement>(null);
+  const uid = useMemo(() => 'mg' + Math.random().toString(36).slice(2, 9), []);
+
+  const plan = useMemo(() => {
+    const G1 = ga || (gb && { ...gb, fill: { type: 'none' } as Fill, stroke: null });
+    const G2 = gb || (ga && { ...ga, fill: { type: 'none' } as Fill, stroke: null });
+    if (!G1 || !G2) return null;
+    // geometry
+    let geo: { type: 'same' } | { type: 'samples'; sa: [number, number][]; sb: [number, number][] } | { type: 'cross' };
+    if (G1.kind === G2.kind) geo = { type: 'same' };
+    else {
+      const sa = sampleShape(G1.kind, a.w, a.h, G1.adj), sb = sampleShape(G2.kind, b.w, b.h, G2.adj);
+      geo = sa && sb ? { type: 'samples', sa, sb: alignSamples(sa, sb) } : { type: 'cross' };
+    }
+    // paint
+    const P1 = paintOf(G1.fill, theme), P2 = paintOf(G2.fill, theme);
+    const paint = paintsCompatible(P1, P2) ? { type: 'lerp' as const, pair: alignPaints(P1!, P2!) } : { type: 'cross' as const };
+    const s1 = strokeOf(G1.stroke, theme, G2.stroke), s2 = strokeOf(G2.stroke, theme, G1.stroke);
+    const sh1 = shadowOf(a.shadow, theme, b.shadow), sh2 = shadowOf(b.shadow, theme, a.shadow);
+    const shadowStatic = sameJson(sh1, sh2);
+    return { G1, G2, geo, paint, s1, s2, sh1, sh2, shadowStatic, crossAll: geo.type === 'cross' || paint.type === 'cross' };
+  }, [a, b, ga, gb, theme]);
+
+  frameRef.current = (s, e) => {
+    if (!plan) return;
+    const svg = svgRef.current, p1 = pA.current;
+    if (!svg || !p1) return;
+    const w = Math.max(0.5, s.w), h = Math.max(0.5, s.h);
+    svg.setAttribute('width', String(w)); svg.setAttribute('height', String(h));
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    const { G1, G2, geo, paint } = plan;
+    const adj = lerp(G1.adj, G2.adj, e);
+    let d1: string, d2: string | null = null;
+    if (geo.type === 'same') d1 = shapePath(G1.kind, w, h, adj);
+    else if (geo.type === 'samples') d1 = samplesPath(geo.sa, geo.sb, e, w, h);
+    else { d1 = shapePath(G1.kind, w, h, G1.adj); d2 = shapePath(G2.kind, w, h, G2.adj); }
+    p1.setAttribute('d', d1);
+    const st = lerpStroke(plan.s1, plan.s2, e);
+    const applyStroke = (p: SVGPathElement, strokeColor: string) => {
+      p.setAttribute('stroke', st.width > 0 ? strokeColor : 'none');
+      p.setAttribute('stroke-width', String(st.width));
+      const da = dashArray(st.dash, st.width);
+      if (da) p.setAttribute('stroke-dasharray', da); else p.removeAttribute('stroke-dasharray');
+    };
+    if (plan.crossAll) {
+      const p2 = pB.current!;
+      p2.setAttribute('d', d2 ?? d1);
+      const wB = cross(e);
+      p1.style.opacity = String(1 - wB);
+      p2.style.opacity = String(wB);
+      applyStroke(p1, plan.s1.color); applyStroke(p2, plan.s2.color);
+    } else {
+      applyStroke(p1, st.color);
+      const pt = lerpPaint(paint.type === 'lerp' ? paint.pair[0] : (null as unknown as PaintState), paint.type === 'lerp' ? paint.pair[1] : (null as unknown as PaintState), e);
+      if (pt.kind === 'solid' || pt.kind === 'none') p1.setAttribute('fill', pt.kind === 'none' ? 'none' : pt.color);
+      else {
+        const g = gradRef.current;
+        if (g) {
+          if (pt.kind === 'linear') {
+            const ep = linearEndpoints(pt.angle, w, h);
+            g.setAttribute('x1', String(ep.x1)); g.setAttribute('y1', String(ep.y1));
+            g.setAttribute('x2', String(ep.x2)); g.setAttribute('y2', String(ep.y2));
+          }
+          const stops = g.children;
+          for (let i = 0; i < stops.length; i++) {
+            stops[i].setAttribute('offset', String(pt.stops[i].offset));
+            stops[i].setAttribute('stop-color', pt.stops[i].color);
+          }
+        }
+        p1.setAttribute('fill', `url(#${uid})`);
+      }
+    }
+    if (!plan.shadowStatic) svg.style.filter = shadowCssFilter(lerpShadow(plan.sh1, plan.sh2, e));
+  };
+
+  if (!plan) return null;
+  const evenodd = EVENODD.has(plan.G1.kind) || EVENODD.has(plan.G2.kind) ? 'evenodd' : 'nonzero';
+  const gradKind = plan.paint.type === 'lerp' ? plan.paint.pair[0].kind : 'solid';
+  return (
+    <svg ref={svgRef} className="mo-geom" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', filter: plan.shadowStatic ? shadowCssFilter(plan.sh1) : undefined }}>
+      <defs>
+        {plan.crossAll && <><SvgPaint id={uid + 'a'} fill={plan.G1.fill} theme={theme} w={a.w} h={a.h} /><SvgPaint id={uid + 'b'} fill={plan.G2.fill} theme={theme} w={b.w} h={b.h} /></>}
+        {!plan.crossAll && gradKind === 'linear' && <linearGradient ref={gradRef} id={uid} gradientUnits="userSpaceOnUse">{(plan.paint as { pair: PaintState[] }).pair[0].stops.map((_, i) => <stop key={i} />)}</linearGradient>}
+        {!plan.crossAll && gradKind === 'radial' && <radialGradient ref={gradRef} id={uid} cx="0.5" cy="0.5" r="0.7071">{(plan.paint as { pair: PaintState[] }).pair[0].stops.map((_, i) => <stop key={i} />)}</radialGradient>}
+      </defs>
+      <path ref={pA} fillRule={evenodd} strokeLinejoin="round" fill={plan.crossAll ? paintRef(plan.G1.fill, theme, uid + 'a') : undefined} />
+      {plan.crossAll && <path ref={pB} fillRule={evenodd} strokeLinejoin="round" fill={paintRef(plan.G2.fill, theme, uid + 'b')} />}
+    </svg>
+  );
+}
+
+/** Two-layer anchored text morph (objects mode). */
+function TextLayers({ a, b, theme, frameRef }: { a: SlideElement; b: SlideElement; theme: Theme; frameRef: { current: ((s: BoxState, e: number) => void) | null } }) {
+  const ta = textBodyOf(a), tb = textBodyOf(b);
+  const lA = useRef<HTMLDivElement>(null), lB = useRef<HTMLDivElement>(null);
+  const single = !!ta && !!tb && sameJson(ta.body, tb.body) && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5 && sameJson(ta.inset, tb.inset);
+  const fsA = ta?.body.style.fontSize || tb?.body.style.fontSize || 1;
+  const fsB = tb?.body.style.fontSize || fsA;
+  const k = fsB / fsA;
+  const ancA = ta ? anchorOf(ta.body) : [0, 0], ancB = tb ? anchorOf(tb.body) : ancA;
+
+  frameRef.current = (s, e) => {
+    const rotOnly = `translate(${s.x}px,${s.y}px)` + (s.rot ? ` translate(${s.w / 2}px,${s.h / 2}px) rotate(${s.rot}deg) translate(${-s.w / 2}px,${-s.h / 2}px)` : '');
+    const place = (node: HTMLDivElement | null, el: SlideElement, anc: number[], sc: number) => {
+      if (!node) return;
+      const tx = anc[0] * s.w - sc * anc[0] * el.w, ty = anc[1] * s.h - sc * anc[1] * el.h;
+      node.style.transform = `${rotOnly} translate(${tx}px,${ty}px) scale(${sc})`;
+    };
+    const wB = single ? 0 : !ta ? 1 : !tb ? 0 : cross(e);
+    if (ta) { place(lA.current, a, ancA, lerp(1, k, e)); if (lA.current) lA.current.style.opacity = String(1 - wB); }
+    if (tb && !single) { place(lB.current, b, ancB, lerp(1 / k, 1, e)); if (lB.current) lB.current.style.opacity = String(wB); }
+  };
+  return (
+    <>
+      {ta && <div ref={lA} className="mo-layer" style={{ width: a.w, height: a.h }}><TextView body={ta.body} theme={theme} w={a.w} h={a.h} inset={ta.inset} /></div>}
+      {tb && !single && <div ref={lB} className="mo-layer" style={{ width: b.w, height: b.h }}><TextView body={tb.body} theme={theme} w={b.w} h={b.h} inset={tb.inset} /></div>}
+    </>
+  );
+}
+
+/** Same-picture morph: interpolate box, crop, corner radius and filters. */
+function ImageLerp({ a, b, frameRef }: { a: ImageElement; b: ImageElement; frameRef: { current: ((s: BoxState, e: number) => void) | null } }) {
+  const url = useAssetUrl(a.assetId);
+  const clipRef = useRef<HTMLDivElement>(null), imgRef = useRef<HTMLImageElement>(null);
+  const fa = a.filters, fb = b.filters;
+  frameRef.current = (s, e) => {
+    const c = clipRef.current, im = imgRef.current;
+    if (!c) return;
+    c.style.width = s.w + 'px'; c.style.height = s.h + 'px';
+    c.style.borderRadius = lerp(a.radius, b.radius, e) + 'px';
+    if (a.mask && a.mask === b.mask) c.style.clipPath = `path("${shapePath(a.mask, s.w, s.h, 0.15)}")`;
+    if (im) {
+      const crop = { l: lerp(a.crop.l, b.crop.l, e), t: lerp(a.crop.t, b.crop.t, e), r: lerp(a.crop.r, b.crop.r, e), b: lerp(a.crop.b, b.crop.b, e) };
+      const cs = cropStyle({ crop, w: s.w, h: s.h });
+      im.style.left = cs.left + 'px'; im.style.top = cs.top + 'px'; im.style.width = cs.width + 'px'; im.style.height = cs.height + 'px';
+      if (fa || fb) {
+        const z = { brightness: 1, contrast: 1, saturate: 1, grayscale: 0, sepia: 0, blur: 0 };
+        const A = fa || z, B = fb || z;
+        im.style.filter = imageFilterCss({ filters: { brightness: lerp(A.brightness, B.brightness, e), contrast: lerp(A.contrast, B.contrast, e), saturate: lerp(A.saturate, B.saturate, e), grayscale: lerp(A.grayscale, B.grayscale, e), sepia: lerp(A.sepia, B.sepia, e), blur: lerp(A.blur, B.blur, e) } } as ImageElement) || 'none';
+      }
+    }
+    if (a.stroke || b.stroke) {
+      const t2 = 'transparent';
+      const sa = a.stroke, sb = b.stroke;
+      const w = lerp(sa?.width || 0, sb?.width || 0, e);
+      c.style.outline = `${w}px solid ${mixColor(sa ? sa.color : t2, sb ? sb.color : t2, e)}`;
+      c.style.outlineOffset = `-${w / 2}px`;
+    }
+  };
+  return (
+    <div ref={clipRef} style={{ position: 'absolute', left: 0, top: 0, overflow: 'hidden', clipPath: a.mask && a.mask !== b.mask ? undefined : undefined }}>
+      {url && <img ref={imgRef} src={url} alt="" draggable={false} style={{ position: 'absolute', maxWidth: 'none', filter: imageFilterCss(a) }} />}
+    </div>
+  );
+}
+
+/** Generic: render A and B at their own size, stretch each to the current box, cross-fade. */
+function GenericLayers({ a, b, theme, frameRef, single }: { a: SlideElement; b: SlideElement; theme: Theme; single: boolean; frameRef: { current: ((s: BoxState, e: number) => void) | null } }) {
+  const lA = useRef<HTMLDivElement>(null), lB = useRef<HTMLDivElement>(null);
+  frameRef.current = (s, e) => {
+    const sx = s.w / Math.max(0.5, a.w), sy = s.h / Math.max(0.5, a.h);
+    if (lA.current) lA.current.style.transform = `scale(${sx},${sy})`;
+    if (!single) {
+      const wB = cross(e);
+      if (lA.current) lA.current.style.opacity = String(1 - wB);
+      if (lB.current) { lB.current.style.transform = `scale(${s.w / Math.max(0.5, b.w)},${s.h / Math.max(0.5, b.h)})`; lB.current.style.opacity = String(wB); }
+    }
+  };
+  const strip = (e: SlideElement) => ({ ...e, rot: 0, flipH: false, flipV: false, opacity: 1 } as SlideElement);
+  return (
+    <>
+      <div ref={lA} className="mo-layer" style={{ width: a.w, height: a.h, transformOrigin: '0 0' }}><ElementContent el={strip(a)} theme={theme} mode="thumb" /></div>
+      {!single && <div ref={lB} className="mo-layer" style={{ width: b.w, height: b.h, transformOrigin: '0 0' }}><ElementContent el={strip(b)} theme={theme} mode="thumb" /></div>}
+    </>
+  );
+}
+
+/** Lines and charts: re-render an interpolated element each frame (cheap SVG). */
+function ReactiveLerp({ a, b, theme, frameRef }: { a: LineElement | ChartElement; b: LineElement | ChartElement; theme: Theme; frameRef: { current: ((s: BoxState, e: number) => void) | null } }) {
+  const [el, setEl] = useState<LineElement | ChartElement>(a);
+  const last = useRef(-1);
+  frameRef.current = (s, e) => {
+    if (Math.abs(e - last.current) < 0.004) return;
+    last.current = e;
+    if (a.type === 'line' && b.type === 'line') {
+      setEl({
+        ...a, w: s.w, h: s.h, x1: lerp(a.x1, b.x1, e), y1: lerp(a.y1, b.y1, e), x2: lerp(a.x2, b.x2, e), y2: lerp(a.y2, b.y2, e),
+        curve: lerp(a.curve, b.curve, e), startArrow: e < 0.5 ? a.startArrow : b.startArrow, endArrow: e < 0.5 ? a.endArrow : b.endArrow,
+        stroke: { color: mixColor(resolveColor(a.stroke.color, theme), resolveColor(b.stroke.color, theme), e), width: lerp(a.stroke.width, b.stroke.width, e), dash: e < 0.5 ? a.stroke.dash : b.stroke.dash },
+        rot: 0, flipH: false, flipV: false, shadow: e < 0.5 ? a.shadow : b.shadow,
+      });
+    } else if (a.type === 'chart' && b.type === 'chart') {
+      setEl({
+        ...b, w: s.w, h: s.h, rot: 0,
+        series: b.series.map((sb, i) => ({ ...sb, values: sb.values.map((v, j) => lerp(a.series[i]?.values[j] ?? 0, v, e)) })),
+        options: { ...b.options, fontSize: lerp(a.options.fontSize, b.options.fontSize, e) },
+      });
+    }
+  };
+  return el.type === 'line' ? <LineView el={el} theme={theme} /> : <ChartView el={el as ChartElement} theme={theme} />;
+}
+
+function chartsCompatible(a: ChartElement, b: ChartElement) {
+  return a.chartType === b.chartType && a.categories.length === b.categories.length && a.series.length === b.series.length;
+}
+
+/** A matched pair. */
+const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideElement; b: SlideElement; tokenText: boolean } & Ctx) {
+  const ref = useRef<HTMLDivElement>(null);
+  const geomFrame = useRef<((s: BoxState, e: number) => void) | null>(null);
+  const contentFrame = useRef<((s: BoxState, e: number) => void) | null>(null);
+  const markerA = useRef<HTMLDivElement>(null), markerB = useRef<HTMLDivElement>(null);
+  const bA = useMemo(() => boxOf(a), [a]), bB = useMemo(() => boxOf(b), [b]);
+
+  const ga = geomOf(a), gb = geomOf(b);
+  const textish = (e: SlideElement) => e.type === 'shape' || e.type === 'text';
+  let content: 'text' | 'image' | 'reactive' | 'generic' | 'none' = 'none';
+  if (textish(a) && textish(b)) content = tokenText ? 'none' : 'text';
+  else if (a.type === 'image' && b.type === 'image' && a.assetId === b.assetId && (a.mask || null) === (b.mask || null)) content = 'image';
+  else if ((a.type === 'line' && b.type === 'line') || (a.type === 'chart' && b.type === 'chart' && chartsCompatible(a, b))) content = 'reactive';
+  else content = 'generic';
+  const genericSingle = content === 'generic' && sameJson({ ...a, x: 0, y: 0, w: 0, h: 0, rot: 0, id: 0, name: 0, opacity: 0 }, { ...b, x: 0, y: 0, w: 0, h: 0, rot: 0, id: 0, name: 0, opacity: 0 });
+  const geomOn = textish(a) && textish(b) && (ga || gb);
+
+  useFrame((e) => {
+    const s = lerpBox(bA, bB, e);
+    const node = ref.current;
+    if (!node) return;
+    // Text content must not mirror; geometry handles flip via the container.
+    node.style.opacity = String(s.opacity);
+    if (geomOn) {
+      node.style.transform = 'none';
+      const g = node.firstElementChild as HTMLElement | null;
+      if (g && geomFrame.current) { g.style.transform = boxTransform(s); geomFrame.current(s, e); }
+      if (contentFrame.current) contentFrame.current(s, e);
+    } else if (content === 'text') {
+      node.style.transform = 'none';
+      contentFrame.current?.(s, e);
+    } else {
+      node.style.transform = boxTransform(s);
+      node.style.width = s.w + 'px'; node.style.height = s.h + 'px';
+      contentFrame.current?.(s, e);
+    }
+    if (tokenText) {
+      const rotOnly = `translate(${s.x}px,${s.y}px)`;
+      const wB = cross(e);
+      if (markerA.current) { markerA.current.style.transform = rotOnly; markerA.current.style.opacity = String(1 - wB); }
+      if (markerB.current) { markerB.current.style.transform = rotOnly; markerB.current.style.opacity = String(wB); }
+    }
+  });
+
+  return (
+    <div ref={ref} className="mo-item">
+      {geomOn && <div className="mo-layer"><GeomLayer a={a} b={b} ga={ga} gb={gb} theme={theme} frameRef={geomFrame} /></div>}
+      {content === 'text' && <TextLayers a={a} b={b} theme={theme} frameRef={contentFrame} />}
+      {content === 'image' && <ImageLerp a={a as ImageElement} b={b as ImageElement} frameRef={contentFrame} />}
+      {content === 'reactive' && <ReactiveLerp a={a as LineElement} b={b as LineElement} theme={theme} frameRef={contentFrame} />}
+      {content === 'generic' && <GenericLayers a={a} b={b} theme={theme} single={genericSingle} frameRef={contentFrame} />}
+      {tokenText && <div ref={markerA} className="mo-layer" style={{ width: a.w, height: a.h }}><MarkerLayer el={a} theme={theme} /></div>}
+      {tokenText && <div ref={markerB} className="mo-layer" style={{ width: b.w, height: b.h }}><MarkerLayer el={b} theme={theme} /></div>}
+    </div>
+  );
+});
+
+/** Floating glyph / word clones. */
+const TokenItem = memo(function TokenItem({ list }: { list: TokenAnim[] }) {
+  const refs = useRef<(HTMLSpanElement | null)[]>([]);
+  const refsB = useRef<(HTMLSpanElement | null)[]>([]);
+  const meta = useMemo(() => list.map((t) => {
+    const twoStyles = !!(t.a && t.b && (t.a.css !== t.b.css || t.a.text !== t.b.text));
+    return { twoStyles, colorLerp: !!(t.a && t.b && !twoStyles && t.a.color !== t.b.color) };
+  }), [list]);
+  useFrame((e, p) => {
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i], n = refs.current[i];
+      if (!n) continue;
+      if (t.a && t.b) {
+        const x = lerp(t.a.x, t.b.x, e), y = lerp(t.a.y, t.b.y, e);
+        const k = t.b.h / Math.max(0.01, t.a.h);
+        const sA = lerp(1, k, e);
+        n.style.transform = `translate(${x}px,${y}px) scale(${sA})`;
+        if (meta[i].colorLerp) n.style.color = mixColor(t.a.color, t.b.color, e);
+        if (meta[i].twoStyles) {
+          const nb = refsB.current[i];
+          const wB = cross(e);
+          n.style.opacity = String(1 - wB);
+          if (nb) { nb.style.transform = `translate(${x}px,${y}px) scale(${lerp(1 / k, 1, e)})`; nb.style.opacity = String(wB); }
+        }
+      } else {
+        const tok = (t.a || t.b)!;
+        let dx = 0, dy = 0;
+        if (t.fromBox) {
+          const [A, B] = t.fromBox;
+          const s = lerpBox(A, B, e);
+          // A-token: rides from A box position; B-token: rides toward B box position
+          if (t.a) { dx = s.x - A.x; dy = s.y - A.y; } else { dx = s.x - B.x; dy = s.y - B.y; }
+        }
+        n.style.transform = `translate(${tok.x + dx}px,${tok.y + dy}px)`;
+        n.style.opacity = String(smooth(t.a ? fadeOut(p) : fadeIn(p)));
+      }
+    }
+  });
+  return (
+    <>
+      {list.map((t, i) => {
+        const tok = (t.a || t.b)!;
+        return (
+          <span key={i}>
+            <span ref={(n) => { refs.current[i] = n; }} className="mo-tok" style={{ ...cssText(tok.css, tok.color), lineHeight: tok.h + 'px' }}>{tok.text}</span>
+            {meta[i].twoStyles && <span ref={(n) => { refsB.current[i] = n; }} className="mo-tok" style={{ ...cssText(t.b!.css, t.b!.color), lineHeight: t.b!.h + 'px' }}>{t.b!.text}</span>}
+          </span>
+        );
+      })}
+    </>
+  );
+});
+
+const cssCache = new Map<string, Record<string, string>>();
+function cssText(css: string, color: string): Record<string, string> {
+  let o = cssCache.get(css);
+  if (!o) {
+    o = {};
+    for (const decl of css.split(';')) {
+      const i = decl.indexOf(':');
+      if (i < 0) continue;
+      const k = decl.slice(0, i).trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      o[k] = decl.slice(i + 1).trim();
+    }
+    cssCache.set(css, o);
+  }
+  return { ...o, color };
+}
+
+/** Slide background: lerp when both solid, otherwise cross-fade. */
+function BgItem({ from, to, theme }: { from: Slide; to: Slide; theme: Theme }) {
+  const fa = slideBackground(from, theme), fb = slideBackground(to, theme);
+  const same = sameJson(fa, fb);
+  const solid = fa.type === 'solid' && fb.type === 'solid';
+  const ref = useRef<HTMLDivElement>(null);
+  const ca = fa.type === 'solid' ? resolveColor(fa.color, theme) : '', cb = fb.type === 'solid' ? resolveColor(fb.color, theme) : '';
+  useFrame((e) => {
+    const n = ref.current;
+    if (!n || same) return;
+    if (solid) n.style.background = mixColor(ca, cb, e);
+    else n.style.opacity = String(e);
+  });
+  if (same) return <SlideBackground fill={fa} theme={theme} />;
+  if (solid) return <div ref={ref} style={{ position: 'absolute', inset: 0, background: ca }} />;
+  return (
+    <>
+      <SlideBackground fill={fa} theme={theme} />
+      <div ref={ref} style={{ position: 'absolute', inset: 0, opacity: 0 }}><SlideBackground fill={fb} theme={theme} /></div>
+    </>
+  );
+}
+
+// ============================================================================
+// Stage
+// ============================================================================
+
+export interface MorphStageProps {
+  from: Slide;
+  to: Slide;
+  theme: Theme;
+  width: number;
+  height: number;
+  duration: number;
+  easingName?: string;
+  mode: MorphMode;
+  /** Slide DOM roots used to measure text for Words/Characters (element or lazy getter). */
+  fromRoot?: HTMLElement | null | (() => HTMLElement | null);
+  toRoot?: HTMLElement | null | (() => HTMLElement | null);
+  fromHidden?: Set<string> | null;
+  toHidden?: Set<string> | null;
+  onDone: () => void;
+  /** For tests / scrubbing: fixed progress (0..1), disables the clock. */
+  fixedProgress?: number;
+  /** false = pre-built and parked at frame 0 (armed); the clock starts when it turns true. */
+  running?: boolean;
+}
+
+const resolveRoot = (r: MorphStageProps['fromRoot']) => (typeof r === 'function' ? r() : r ?? null);
+
+export function MorphStage(props: MorphStageProps) {
+  const { from, to, theme, width, height, duration, mode, onDone } = props;
+  const fns = useRef(new Set<FrameFn>());
+  const [plan, setPlan] = useState<Item[] | null>(null);
+  const ctx = useMemo(() => ({ add(fn: FrameFn) { fns.current.add(fn); return () => { fns.current.delete(fn); }; } }), []);
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
+  // Measure + plan before first paint.
+  useLayoutEffect(() => {
+    setPlan(buildPlan(from, to, mode, width, resolveRoot(props.fromRoot), resolveRoot(props.toRoot), props.fromHidden, props.toHidden));
+  }, [from, to, mode]); // eslint-disable-line
+
+  useLayoutEffect(() => {
+    if (!plan) return;
+    const ease = getEasing(props.easingName);
+    if (props.fixedProgress != null) {
+      const p = props.fixedProgress;
+      const apply = () => fns.current.forEach((f) => f(ease(p), p));
+      apply();
+      const r = requestAnimationFrame(apply); // after StrictMode effect replays (dev)
+      return () => cancelAnimationFrame(r);
+    }
+    // Paint frame 0 synchronously so the first browser paint is already correct.
+    fns.current.forEach((f) => f(0, 0));
+    if (props.running === false) return;
+    if (duration <= 0) { doneRef.current(); return; }
+    let raf = 0;
+    const start = performance.now();
+    let finished = false;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const e = ease(p);
+      fns.current.forEach((f) => f(e, p));
+      if (p >= 1) { finished = true; doneRef.current(); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { if (!finished) cancelAnimationFrame(raf); };
+  }, [plan, duration, props.fixedProgress, props.running]); // eslint-disable-line
+
+  let content: ReactNode = null;
+  if (plan) {
+    content = plan.map((it) => {
+      switch (it.kind) {
+        case 'pair': return <PairItem key={it.key} a={it.a} b={it.b} theme={theme} tokenText={it.tokenText} />;
+        case 'out': return <FadeItem key={it.key} el={it.a} dir="out" theme={theme} hideText={it.tokenText} />;
+        case 'in': return <FadeItem key={it.key} el={it.b} dir="in" theme={theme} hideText={it.tokenText} />;
+        case 'tokens': return <TokenItem key={it.key} list={it.list} />;
+      }
+    });
+  }
+
+  return (
+    <FrameCtx.Provider value={ctx}>
+      <div className="slide morph-stage" style={{ position: 'absolute', left: 0, top: 0, width, height, overflow: 'hidden', ...themeVars(theme) }}>
+        <BgItem from={from} to={to} theme={theme} />
+        {content}
+      </div>
+    </FrameCtx.Provider>
+  );
+}

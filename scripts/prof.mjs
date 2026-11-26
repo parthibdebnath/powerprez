@@ -1,0 +1,23 @@
+import puppeteer from 'puppeteer-core';
+const url = process.argv[2] || 'http://localhost:4173/__test';
+const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--disable-gpu-compositing'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1366, height: 768 });
+await page.goto(url, { waitUntil: 'networkidle0' });
+await page.evaluate(() => document.fonts.ready);
+await new Promise((r) => setTimeout(r, 1500));
+const cdp = await page.target().createCDPSession();
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+await cdp.send('Profiler.enable');
+await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+await page.keyboard.press('ArrowRight');
+await new Promise((r) => setTimeout(r, 1600));
+await cdp.send('Profiler.start');
+await new Promise((r) => setTimeout(r, 1000));
+const { profile } = await cdp.send('Profiler.stop');
+await browser.close();
+const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+const self = new Map();
+const dt = profile.timeDeltas; let i = 0;
+for (const s of profile.samples) { const n = byId.get(s); const k = `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber}`; self.set(k, (self.get(k) || 0) + (dt[i++] || 0)); }
+console.log([...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => `${(v / 1000).toFixed(1).padStart(7)}ms  ${k}`).join('\n'));

@@ -1,0 +1,96 @@
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
+import type { TextBody, Theme } from '../model/types';
+import { resolveColor, resolveFont } from '../model/util';
+
+export function textBoxStyle(body: TextBody, w: number, h: number, inset?: [number, number, number, number]): CSSProperties {
+  const [it, ir, ib, il] = inset || [0, 0, 0, 0];
+  const [pt, pr, pb, pl] = body.padding;
+  return {
+    position: 'absolute',
+    left: il * w, top: it * h, width: w * (1 - il - ir), height: h * (1 - it - ib),
+    paddingTop: pt, paddingRight: pr, paddingBottom: pb, paddingLeft: pl,
+    display: 'flex', flexDirection: 'column',
+    justifyContent: body.vAlign === 'middle' ? 'center' : body.vAlign === 'bottom' ? 'flex-end' : 'flex-start',
+    boxSizing: 'border-box',
+  };
+}
+
+export function textContentStyle(body: TextBody, theme: Theme): CSSProperties {
+  const s = body.style;
+  const deco = [s.underline && 'underline', s.strike && 'line-through'].filter(Boolean).join(' ');
+  return {
+    fontFamily: resolveFont(s.fontFamily, theme),
+    fontSize: s.fontSize,
+    fontWeight: s.fontWeight,
+    fontStyle: s.italic ? 'italic' : 'normal',
+    textDecoration: deco || 'none',
+    color: resolveColor(s.color, theme),
+    textAlign: s.align,
+    lineHeight: s.lineHeight,
+    letterSpacing: s.letterSpacing ? `${s.letterSpacing / 100}em` : undefined,
+    textTransform: s.textTransform !== 'none' ? s.textTransform : undefined,
+    ['--pspace' as string]: `${s.paragraphSpacing}px`,
+    columnCount: body.columns && body.columns > 1 ? body.columns : undefined,
+    columnGap: body.columns && body.columns > 1 ? '1.2em' : undefined,
+    width: '100%',
+    flexShrink: 0,
+    overflowWrap: 'break-word',
+    whiteSpace: 'pre-wrap',
+  };
+}
+
+interface Props {
+  body: TextBody;
+  theme: Theme;
+  w: number;
+  h: number;
+  inset?: [number, number, number, number];
+  contentRef?: Ref<HTMLDivElement>;
+  textShadow?: string;
+}
+
+export const TextView = memo(function TextView({ body, theme, w, h, inset, contentRef, textShadow }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(1);
+  const shrink = body.autofit === 'shrink';
+
+  useLayoutEffect(() => {
+    if (!shrink) { if (fit !== 1) setFit(1); return; }
+    const el = ref.current;
+    if (!el) return;
+    const [pt, , pb] = body.padding;
+    const avail = h * (1 - (inset ? inset[0] + inset[2] : 0)) - pt - pb;
+    // Measure at scale 1, then refine (reflow changes height non-linearly).
+    let s = 1;
+    el.style.zoom = '1';
+    for (let i = 0; i < 4; i++) {
+      el.style.zoom = String(s);
+      const hh = el.scrollHeight * s;
+      if (hh <= avail + 0.5) break;
+      s = Math.max(0.25, s * (avail / hh) * 0.995);
+    }
+    el.style.zoom = '';
+    if (Math.abs(s - fit) > 0.005) setFit(s);
+  }, [shrink, body.html, body.style, body.padding, w, h, inset]); // eslint-disable-line
+
+  const style = textContentStyle(body, theme);
+  if (fit !== 1) {
+    (style as Record<string, unknown>).zoom = fit;
+  }
+  if (textShadow) style.textShadow = textShadow;
+
+  return (
+    <div className="tb-box" style={textBoxStyle(body, w, h, inset)}>
+      <div
+        ref={(n) => {
+          (ref as { current: HTMLDivElement | null }).current = n;
+          if (typeof contentRef === 'function') contentRef(n);
+          else if (contentRef) (contentRef as { current: HTMLDivElement | null }).current = n;
+        }}
+        className="tb"
+        style={style}
+        dangerouslySetInnerHTML={{ __html: body.html }}
+      />
+    </div>
+  );
+});

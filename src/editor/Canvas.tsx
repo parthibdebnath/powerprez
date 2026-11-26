@@ -1,0 +1,481 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { SlideElement, LineElement, ImageElement } from '../model/types';
+import {
+  useEditor, beginGesture, endGesture, updateElements, select, findSlide, update,
+} from '../store/editor';
+import { SlideView } from '../render/SlideView';
+import { ElementView, TableView, elementBoxStyle } from '../render/ElementView';
+import { TextEditor, setPendingCaret } from './TextEditor';
+import { TableCellEditor } from './TableCellEditor';
+import { resizeBox, snapTargets, snapMove, guidesFor, snapValue, HANDLE_DIR, type Handle, type Guide, type RBox } from './geometry';
+import { aabb, unionBox, boxesIntersect, rotatePt, clamp, type Box, type Pt } from '../model/util';
+import { insertImageFiles, duplicateSelection } from './commands';
+import { Overlay } from './Overlay';
+import { CropOverlay } from './CropOverlay';
+import { openContextMenu } from '../ui/Menu';
+import { elementMenu, canvasMenu } from './menus';
+
+const PAD = 56; // canvas margin around the slide (screen px)
+
+type Op =
+  | { kind: 'move'; start: Pt; orig: Map<string, RBox>; ids: string[]; started: boolean; dup: boolean; pointerId: number }
+  | { kind: 'resize'; handle: Handle; start: Pt; orig: Map<string, RBox>; ids: string[]; box: RBox; started: boolean }
+  | { kind: 'rotate'; center: Pt; startAngle: number; orig: Map<string, RBox>; ids: string[]; groupCenter: boolean }
+  | { kind: 'line'; id: string; end: 1 | 2; orig: LineElement }
+  | { kind: 'marquee'; start: Pt; additive: string[] }
+  | { kind: 'adj'; id: string; start: Pt; orig: number; axis: 'x' | 'y'; scale: number };
+
+export interface DragInfo { text: string; x: number; y: number }
+
+export function Canvas() {
+  const deck = useEditor((s) => s.deck)!;
+  const slide = useEditor((s) => s.deck?.slides.find((x) => x.id === s.slideId));
+  const selection = useEditor((s) => s.selection);
+  const editingId = useEditor((s) => s.editingId);
+  const cropId = useEditor((s) => s.cropId);
+  const zoom = useEditor((s) => s.zoom);
+  const W = deck.width, H = deck.height;
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const slideRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ w: 800, h: 600 });
+  const [guides, setGuides] = useState<Guide[]>([]);
+  const [marquee, setMarquee] = useState<Box | null>(null);
+  const [info, setInfo] = useState<DragInfo | null>(null);
+  const [dropHint, setDropHint] = useState(false);
+  const op = useRef<Op | null>(null);
+  const raf = useRef(0);
+
+  // ---------- Fit / zoom ----------
+  useLayoutEffect(() => {
+    const el = scrollRef.current!;
+    const ro = new ResizeObserver(() => setView({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setView({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+  const fitScale = Math.max(0.05, Math.min((view.w - PAD * 2) / W, (view.h - PAD * 2) / H));
+  const scale = zoom === 'fit' ? fitScale : zoom;
+  useEffect(() => { useEditor.setState({ scale }); }, [scale]);
+  const innerW = Math.max(view.w, W * scale + PAD * 2), innerH = Math.max(view.h, H * scale + PAD * 2);
+  const left = (innerW - W * scale) / 2, top = (innerH - H * scale) / 2;
+
+  // Ctrl/⌘ + wheel / pinch zoom around the cursor
+  useEffect(() => {
+    const el = scrollRef.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const s0 = useEditor.getState().scale;
+      const s1 = clamp(s0 * Math.exp(-e.deltaY * 0.01), 0.1, 4);
+      const r = el.getBoundingClientRect();
+      const mx = e.clientX - r.left + el.scrollLeft, my = e.clientY - r.top + el.scrollTop;
+      useEditor.setState({ zoom: s1 });
+      requestAnimationFrame(() => {
+        el.scrollLeft = mx * (s1 / s0) - (e.clientX - r.left);
+        el.scrollTop = my * (s1 / s0) - (e.clientY - r.top);
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // ---------- Coordinates ----------
+  const toSlide = useCallback((cx: number, cy: number): Pt => {
+    const r = slideRef.current!.getBoundingClientRect();
+    return { x: (cx - r.left) / scale, y: (cy - r.top) / scale };
+  }, [scale]);
+
+  const elements = slide?.elements ?? [];
+  const elById = useMemo(() => new Map(elements.map((e) => [e.id, e])), [elements]);
+
+  // ---------- Auto-height text boxes ----------
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !slide) return;
+    const measure = () => {
+      const fixes: [string, number][] = [];
+      for (const e of slide.elements) {
+        if (e.type !== 'text' || e.text.autofit !== 'resize') continue;
+        const host = stage.querySelector<HTMLElement>(`[data-el="${CSS.escape(e.id)}"] .tb`) ||
+          (editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : null);
+        const node = editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : host;
+        if (!node) continue;
+        const hh = Math.ceil(node.offsetHeight + e.text.padding[0] + e.text.padding[2]);
+        if (Math.abs(hh - e.h) > 0.5) fixes.push([e.id, hh]);
+      }
+      if (fixes.length) {
+        const st = useEditor.getState();
+        update((d) => {
+          const s = findSlide(d, st.slideId);
+          if (!s) return;
+          for (const [id, h] of fixes) { const el = s.elements.find((x) => x.id === id); if (el) el.h = h; }
+        }, { history: false });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(() => measure());
+    stage.querySelectorAll('.tb').forEach((n) => ro.observe(n));
+    return () => ro.disconnect();
+  });
+
+  // ---------- Pointer handling ----------
+
+  const selectedEls = useMemo(() => selection.map((id) => elById.get(id)).filter(Boolean) as SlideElement[], [selection, elById]);
+
+  const flush = (fn: () => void) => {
+    cancelAnimationFrame(raf.current);
+    raf.current = requestAnimationFrame(fn);
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('.handle, .rot-handle, .adj-handle, .line-handle, .crop-ui')) return;
+    const st = useEditor.getState();
+    if (st.editingId) useEditor.setState({ editingId: null });
+    if (st.cropId) useEditor.setState({ cropId: null });
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const p = toSlide(e.clientX, e.clientY);
+    const host = t.closest<HTMLElement>('[data-el]');
+    const hit = host && stageRef.current?.contains(host) ? elById.get(host.dataset.el!) : null;
+    // Allow clicking through to an element under the selection box
+    const multi = e.shiftKey || e.metaKey || e.ctrlKey;
+    if (hit) {
+      let sel = st.selection;
+      if (multi) sel = sel.includes(hit.id) ? sel.filter((x) => x !== hit.id) : [...sel, hit.id];
+      else if (!sel.includes(hit.id)) sel = [hit.id];
+      select(sel);
+      const ids = sel.filter((id) => { const el = elById.get(id); return el && !el.locked; });
+      if (!ids.length || (multi && !sel.includes(hit.id))) return;
+      const orig = new Map(ids.map((id) => { const el = elById.get(id)!; return [id, { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot }]; }));
+      op.current = { kind: 'move', start: p, orig, ids, started: false, dup: e.altKey, pointerId: e.pointerId };
+    } else {
+      if (!multi) select([]);
+      op.current = { kind: 'marquee', start: p, additive: multi ? st.selection : [] };
+    }
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const startHandle = (kind: 'resize' | 'rotate' | 'line1' | 'line2' | 'adj', e: React.PointerEvent, handle?: Handle) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const p = toSlide(e.clientX, e.clientY);
+    const els = selectedEls.filter((x) => !x.locked);
+    if (!els.length) return;
+    const orig = new Map(els.map((el) => [el.id, { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot }]));
+    if (kind === 'resize') {
+      const box: RBox = els.length === 1 ? { ...orig.get(els[0].id)! } : { ...unionBox(els)!, rot: 0 };
+      op.current = { kind: 'resize', handle: handle!, start: p, orig, ids: els.map((x) => x.id), box, started: false };
+    } else if (kind === 'rotate') {
+      const b = els.length === 1 ? els[0] : unionBox(els)!;
+      const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+      op.current = { kind: 'rotate', center: c, startAngle: Math.atan2(p.y - c.y, p.x - c.x), orig, ids: els.map((x) => x.id), groupCenter: els.length > 1 };
+      beginGesture();
+    } else if (kind === 'line1' || kind === 'line2') {
+      op.current = { kind: 'line', id: els[0].id, end: kind === 'line1' ? 1 : 2, orig: els[0] as LineElement };
+      beginGesture();
+    } else if (kind === 'adj') {
+      const el = els[0];
+      if (el.type !== 'shape') return;
+      op.current = { kind: 'adj', id: el.id, start: p, orig: el.adj, axis: 'x', scale: Math.min(el.w, el.h) };
+      beginGesture();
+    }
+    scrollRef.current!.setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const o = op.current;
+    if (!o) return;
+    const p = toSlide(e.clientX, e.clientY);
+    const noSnap = e.metaKey || e.ctrlKey;
+    const thr = 6 / scale;
+    const shift = e.shiftKey, alt = e.altKey;
+    const cx = e.clientX, cy = e.clientY;
+
+    if (o.kind === 'move') {
+      let dx = p.x - o.start.x, dy = p.y - o.start.y;
+      if (!o.started) {
+        if (Math.hypot(dx * scale, dy * scale) < 3) return;
+        o.started = true;
+        beginGesture();
+        if (o.dup) {
+          duplicateSelection(0);
+          const ns = useEditor.getState().selection;
+          const st = useEditor.getState();
+          const sl = findSlide(st.deck!, st.slideId)!;
+          o.ids = ns;
+          o.orig = new Map(ns.map((id) => { const el = sl.elements.find((x) => x.id === id)!; return [id, { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot }]; }));
+        }
+      }
+      if (shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      flush(() => {
+        const exclude = new Set(o.ids);
+        const boxes = [...o.orig.values()].map((b) => ({ ...b, x: b.x + dx, y: b.y + dy }));
+        const u = unionBox(boxes)!;
+        let sdx = 0, sdy = 0, gs: Guide[] = [];
+        if (!noSnap) {
+          const tg = snapTargets(elements, exclude, W, H);
+          const r = snapMove(u, tg, thr);
+          sdx = shift && dx === 0 ? 0 : r.dx; sdy = shift && dy === 0 ? 0 : r.dy;
+          gs = guidesFor({ ...u, x: u.x + sdx, y: u.y + sdy }, tg, 0.5);
+        }
+        updateElements(o.ids, (el) => { const b = o.orig.get(el.id)!; el.x = Math.round((b.x + dx + sdx) * 10) / 10; el.y = Math.round((b.y + dy + sdy) * 10) / 10; });
+        setGuides(gs);
+        setInfo({ text: `x ${Math.round(u.x + sdx)}  y ${Math.round(u.y + sdy)}`, x: cx, y: cy });
+      });
+    } else if (o.kind === 'resize') {
+      if (!o.started) { o.started = true; beginGesture(); }
+      flush(() => {
+        const single = o.ids.length === 1 ? elById.get(o.ids[0]) : null;
+        const keep = shift !== (single?.type === 'image' && o.handle.length === 2) || (single?.type === 'group' && !shift && o.handle.length === 2);
+        let nb = resizeBox(o.box, o.handle, p, { keepAspect: keep, fromCenter: alt, min: 4 });
+        let gs: Guide[] = [];
+        // Snap moving edges for unrotated boxes
+        if (!noSnap && !o.box.rot && !keep) {
+          const tg = snapTargets(elements, new Set(o.ids), W, H);
+          const [hx, hy] = HANDLE_DIR[o.handle];
+          if (hx) {
+            const edge = hx > 0 ? nb.x + nb.w : nb.x;
+            const s = snapValue(edge, tg.xs, thr);
+            if (s != null) { if (hx > 0) nb.w = s - nb.x; else { nb.w += nb.x - s; nb.x = s; } }
+          }
+          if (hy) {
+            const edge = hy > 0 ? nb.y + nb.h : nb.y;
+            const s = snapValue(edge, tg.ys, thr);
+            if (s != null) { if (hy > 0) nb.h = s - nb.y; else { nb.h += nb.y - s; nb.y = s; } }
+          }
+          gs = guidesFor(nb, tg, 0.5);
+        }
+        nb = { ...nb, w: Math.max(4, nb.w), h: Math.max(4, nb.h) };
+        const ob = o.box;
+        const sx = nb.w / ob.w, sy = nb.h / ob.h;
+        updateElements(o.ids, (el) => {
+          const b = o.orig.get(el.id)!;
+          if (o.ids.length === 1) {
+            el.x = nb.x; el.y = nb.y; el.w = nb.w; el.h = nb.h;
+          } else {
+            const ccx = nb.x + (b.x + b.w / 2 - ob.x) * sx, ccy = nb.y + (b.y + b.h / 2 - ob.y) * sy;
+            el.w = b.w * sx; el.h = b.h * sy; el.x = ccx - el.w / 2; el.y = ccy - el.h / 2;
+          }
+          if (el.type === 'text' && el.text.autofit === 'resize' && HANDLE_DIR[o.handle][1] !== 0) el.text.autofit = 'none';
+          if (el.type === 'group') { /* children scale via cw/ch until commit */ }
+        });
+        setGuides(gs);
+        setInfo({ text: `w ${Math.round(nb.w)}  h ${Math.round(nb.h)}`, x: cx, y: cy });
+      });
+    } else if (o.kind === 'rotate') {
+      flush(() => {
+        const a = Math.atan2(p.y - o.center.y, p.x - o.center.x);
+        let d = ((a - o.startAngle) * 180) / Math.PI;
+        const single = o.ids.length === 1 ? o.orig.get(o.ids[0])! : null;
+        if (single) {
+          let r = single.rot + d;
+          if (shift) r = Math.round(r / 15) * 15;
+          else { const near = Math.round(r / 90) * 90; if (Math.abs(r - near) < 3) r = near; }
+          d = r - single.rot;
+        } else if (shift) d = Math.round(d / 15) * 15;
+        updateElements(o.ids, (el) => {
+          const b = o.orig.get(el.id)!;
+          el.rot = Math.round((((b.rot + d) % 360) + 360) % 360 * 10) / 10;
+          if (o.groupCenter) {
+            const c0 = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+            const c1 = rotatePt(c0, o.center, d);
+            el.x = c1.x - b.w / 2; el.y = c1.y - b.h / 2;
+          }
+        });
+        const r0 = single ? (((single.rot + d) % 360) + 360) % 360 : d;
+        setInfo({ text: `${Math.round(r0)}°`, x: cx, y: cy });
+      });
+    } else if (o.kind === 'line') {
+      flush(() => {
+        const L = o.orig;
+        const A = { x: L.x + L.x1 * L.w, y: L.y + L.y1 * L.h };
+        const B = { x: L.x + L.x2 * L.w, y: L.y + L.y2 * L.h };
+        let q = { ...p };
+        const fixed = o.end === 1 ? B : A;
+        if (shift) {
+          const ang = Math.atan2(q.y - fixed.y, q.x - fixed.x);
+          const sn = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4);
+          const len = Math.hypot(q.x - fixed.x, q.y - fixed.y);
+          q = { x: fixed.x + Math.cos(sn) * len, y: fixed.y + Math.sin(sn) * len };
+        } else if (!noSnap) {
+          const tg = snapTargets(elements, new Set([L.id]), W, H);
+          const sx2 = snapValue(q.x, tg.xs, thr), sy2 = snapValue(q.y, tg.ys, thr);
+          if (sx2 != null) q.x = sx2;
+          if (sy2 != null) q.y = sy2;
+        }
+        const P1 = o.end === 1 ? q : A, P2 = o.end === 2 ? q : B;
+        const x = Math.min(P1.x, P2.x), y = Math.min(P1.y, P2.y), w = Math.abs(P1.x - P2.x), h = Math.abs(P1.y - P2.y);
+        updateElements([L.id], (el) => {
+          if (el.type !== 'line') return;
+          el.x = x; el.y = y; el.w = w; el.h = h; el.rot = 0;
+          el.x1 = w ? (P1.x - x) / w : 0.5; el.y1 = h ? (P1.y - y) / h : 0.5;
+          el.x2 = w ? (P2.x - x) / w : 0.5; el.y2 = h ? (P2.y - y) / h : 0.5;
+        });
+        setInfo({ text: `${Math.round(Math.hypot(w, h))} pt  ${Math.round((Math.atan2(P2.y - P1.y, P2.x - P1.x) * 180) / Math.PI)}°`, x: cx, y: cy });
+      });
+    } else if (o.kind === 'adj') {
+      flush(() => {
+        const el = elById.get(o.id);
+        if (!el || el.type !== 'shape') return;
+        const c = { x: el.x + el.w / 2, y: el.y + el.h / 2 };
+        const q = rotatePt(p, c, -el.rot);
+        const s = rotatePt(o.start, c, -el.rot);
+        const d = (q.x - s.x) / Math.max(1, el.w);
+        updateElements([o.id], (x) => { if (x.type === 'shape') x.adj = clamp(o.orig + d * (x.shape === 'roundRect' ? 1 : 1), 0, 1); });
+      });
+    } else if (o.kind === 'marquee') {
+      flush(() => {
+        const b = { x: Math.min(o.start.x, p.x), y: Math.min(o.start.y, p.y), w: Math.abs(p.x - o.start.x), h: Math.abs(p.y - o.start.y) };
+        setMarquee(b);
+        if (b.w * scale < 3 && b.h * scale < 3) return;
+        const ids = elements.filter((el) => !el.locked && !el.hidden && boxesIntersect(aabb(el), b)).map((el) => el.id);
+        const set = new Set([...o.additive, ...ids]);
+        const cur = useEditor.getState().selection;
+        if (cur.length !== set.size || cur.some((x) => !set.has(x))) useEditor.setState({ selection: [...set] });
+      });
+    }
+  };
+
+  const onPointerUp = () => {
+    const o = op.current;
+    op.current = null;
+    cancelAnimationFrame(raf.current);
+    setGuides([]); setMarquee(null); setInfo(null);
+    if (!o) return;
+    if (o.kind === 'resize' && o.started) {
+      // Bake group scaling into children so text never stays stretched.
+      const st = useEditor.getState();
+      const sl = findSlide(st.deck!, st.slideId)!;
+      const groups = o.ids.map((id) => sl.elements.find((x) => x.id === id)).filter((x) => x?.type === 'group');
+      if (groups.length) {
+        updateElements(groups.map((g) => g!.id), (g) => {
+          if (g.type !== 'group') return;
+          const sx = g.w / g.cw, sy = g.h / g.ch;
+          const scaleEl = (k: SlideElement) => {
+            k.x *= sx; k.y *= sy; k.w *= sx; k.h *= sy;
+            if (k.type === 'group') { k.cw *= sx; k.ch *= sy; k.children.forEach(scaleEl); }
+          };
+          g.children.forEach(scaleEl);
+          g.cw = g.w; g.ch = g.h;
+        });
+      }
+    }
+    if (o.kind !== 'marquee') endGesture();
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    const host = t.closest<HTMLElement>('[data-el]');
+    const el = host ? elById.get(host.dataset.el!) : null;
+    if (!el || el.locked) return;
+    if (el.type === 'text' || (el.type === 'shape' && el.text)) {
+      setPendingCaret({ x: e.clientX, y: e.clientY });
+      useEditor.setState({ selection: [el.id], editingId: el.id });
+    } else if (el.type === 'image') {
+      useEditor.setState({ selection: [el.id], cropId: el.id });
+    } else if (el.type === 'table') {
+      const td = t.closest<HTMLElement>('td[data-rc]');
+      const rc = td?.dataset.rc || '0:0';
+      useEditor.setState({ selection: [el.id], editingId: `${el.id}:${rc}` });
+    } else if (el.type === 'shape' && !el.text) {
+      updateElements([el.id], (x) => { if (x.type === 'shape') x.text = { html: '<p><br></p>', style: { fontFamily: '@body', fontSize: 36, fontWeight: 400, italic: false, underline: false, strike: false, color: '#ffffff', align: 'center', lineHeight: 1.2, letterSpacing: 0, paragraphSpacing: 0, textTransform: 'none' }, vAlign: 'middle', padding: [8, 12, 8, 12], autofit: 'none' }; });
+      useEditor.setState({ selection: [el.id], editingId: el.id });
+    }
+  };
+
+  const onContextMenu = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('.text-editor-host, .tb.editing')) return; // native menu for spelling
+    const host = t.closest<HTMLElement>('[data-el]');
+    const el = host ? elById.get(host.dataset.el!) : null;
+    if (el && !useEditor.getState().selection.includes(el.id)) select([el.id]);
+    if (el || useEditor.getState().selection.length) openContextMenu(e, elementMenu());
+    else openContextMenu(e, canvasMenu(toSlide(e.clientX, e.clientY)));
+  };
+
+  // ---------- Drag & drop files ----------
+  const onDragOver = (e: React.DragEvent) => {
+    if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setDropHint(true); }
+  };
+  const onDrop = (e: React.DragEvent) => {
+    setDropHint(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (!files.length) return;
+    e.preventDefault();
+    const p = toSlide(e.clientX, e.clientY);
+    // Dropping on a media placeholder replaces it
+    const host = (e.target as HTMLElement).closest<HTMLElement>('[data-el]');
+    const el = host ? elById.get(host.dataset.el!) : null;
+    if (el?.placeholder === 'media') select([el.id]);
+    insertImageFiles(files, el?.placeholder === 'media' ? undefined : p);
+  };
+
+  // ---------- Render ----------
+  if (!slide) return <div className="canvas-scroll" ref={scrollRef} />;
+
+  const editingEl = editingId ? elById.get(editingId.split(':')[0]) : null;
+  const tableCell = editingId && editingId.includes(':') ? editingId.split(':') : null;
+  const cropEl = cropId ? (elById.get(cropId) as ImageElement | undefined) : undefined;
+
+  const renderOverride = (el: SlideElement): ReactNode | undefined => {
+    if (editingEl && el.id === editingEl.id) {
+      if (el.type === 'table' && tableCell) {
+        return (
+          <div key={el.id} className="el" data-el={el.id} style={elementBoxStyle(el)}>
+            <TableView el={el} theme={deck.theme} hideCell={`${tableCell[1]}:${tableCell[2]}`} />
+          </div>
+        );
+      }
+      return <ElementView key={el.id} el={el} theme={deck.theme} mode="edit" hideText />;
+    }
+    if (cropEl && el.id === cropEl.id) return <div key={el.id} />;
+    if (el.hidden) return <div key={el.id} className="el" data-el={el.id} style={{ ...elementBoxStyle(el), opacity: 0.25 }}><ElementView el={{ ...el, hidden: false }} theme={deck.theme} mode="edit" /></div>;
+    return undefined;
+  };
+
+  return (
+    <div
+      ref={scrollRef}
+      className={'canvas-scroll' + (dropHint ? ' drop' : '')}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
+      onDragOver={onDragOver}
+      onDragLeave={() => setDropHint(false)}
+      onDrop={onDrop}
+    >
+      <div className="canvas-inner" style={{ width: innerW, height: innerH }}>
+        <div ref={slideRef} className="canvas-slide" style={{ left, top, width: W * scale, height: H * scale }}>
+          <div ref={stageRef} className="canvas-stage" style={{ width: W, height: H, transform: `scale(${scale})` }}>
+            <SlideView slide={slide} theme={deck.theme} width={W} height={H} mode="edit" renderOverride={renderOverride}>
+              {editingEl && !tableCell && (editingEl.type === 'text' || editingEl.type === 'shape') && (editingEl.type === 'text' ? editingEl.text : editingEl.text) && (
+                <TextEditor key={editingEl.id} el={editingEl} body={editingEl.type === 'text' ? editingEl.text : editingEl.text!} theme={deck.theme} />
+              )}
+              {editingEl && tableCell && editingEl.type === 'table' && (
+                <TableCellEditor key={editingId!} el={editingEl} r={Number(tableCell[1])} c={Number(tableCell[2])} theme={deck.theme} stage={stageRef.current} />
+              )}
+            </SlideView>
+          </div>
+          {cropEl && <CropOverlay el={cropEl} scale={scale} toSlide={toSlide} />}
+          {!cropEl && (
+            <Overlay
+              selected={selectedEls}
+              editing={!!editingId}
+              scale={scale}
+              guides={guides}
+              marquee={marquee}
+              onHandle={startHandle}
+            />
+          )}
+        </div>
+      </div>
+      {info && <div className="drag-info" style={{ left: info.x + 14, top: info.y + 18 }}>{info.text}</div>}
+    </div>
+  );
+}

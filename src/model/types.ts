@@ -1,0 +1,339 @@
+// Core document model. Everything is plain JSON so decks serialize, diff and
+// undo cheaply (structural sharing via immer).
+//
+// Coordinates are in "slide pixels": the slide is deck.width x deck.height
+// (1920x1080 for 16:9). Font sizes are also in slide pixels (Keynote-style pt).
+//
+// Colors are CSS color strings OR theme references like "@accent1", "@text".
+// Fonts may be "@heading" / "@body" theme references.
+
+export type ID = string;
+
+export type ThemeColorKey =
+  | 'bg' | 'bg2' | 'text' | 'text2'
+  | 'accent1' | 'accent2' | 'accent3' | 'accent4' | 'accent5' | 'accent6';
+
+export interface Theme {
+  id: string;
+  name: string;
+  colors: Record<ThemeColorKey, string>;
+  fonts: { heading: string; body: string };
+  /** Default slide background. */
+  background: Fill;
+}
+
+export interface GradientStop { offset: number; color: string }
+
+export type Fill =
+  | { type: 'none' }
+  | { type: 'solid'; color: string }
+  | { type: 'gradient'; kind: 'linear' | 'radial'; angle: number; stops: GradientStop[] }
+  | { type: 'image'; assetId: ID; fit: 'cover' | 'contain' | 'stretch' | 'tile'; opacity?: number };
+
+export type DashStyle = 'solid' | 'dash' | 'dot' | 'dashdot' | 'longdash';
+
+export interface Stroke {
+  color: string;
+  width: number;
+  dash: DashStyle;
+}
+
+export type ArrowHead = 'none' | 'arrow' | 'open' | 'circle' | 'square' | 'diamond';
+
+export interface Shadow {
+  color: string;
+  blur: number;
+  x: number;
+  y: number;
+}
+
+export type ShapeKind =
+  | 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightTriangle' | 'diamond'
+  | 'parallelogram' | 'trapezoid' | 'pentagon' | 'hexagon' | 'octagon'
+  | 'star4' | 'star5' | 'star6' | 'star8' | 'plus' | 'arrowRight' | 'arrowLeft'
+  | 'arrowUp' | 'arrowDown' | 'arrowLeftRight' | 'chevron' | 'homePlate' | 'heart' | 'callout'
+  | 'roundCallout' | 'donut' | 'pie' | 'arc' | 'blockArc' | 'cloud' | 'lightning' | 'moon'
+  | 'cylinder' | 'cube' | 'frame' | 'teardrop' | 'snipRect' | 'bracketPair' | 'wave';
+
+export type TextAlign = 'left' | 'center' | 'right' | 'justify';
+export type VAlign = 'top' | 'middle' | 'bottom';
+export type Autofit = 'none' | 'shrink' | 'resize';
+
+export interface TextStyle {
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  color: string;
+  align: TextAlign;
+  lineHeight: number;     // multiplier
+  letterSpacing: number;  // em * 100 (tracking), e.g. -2 = -0.02em
+  paragraphSpacing: number; // px after each paragraph
+  textTransform: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+}
+
+export interface TextBody {
+  /** Sanitized rich HTML (p/div, span with inline style, b, i, u, s, ul/ol/li, br, a). */
+  html: string;
+  style: TextStyle;
+  vAlign: VAlign;
+  padding: [number, number, number, number]; // t r b l
+  autofit: Autofit;
+  columns?: number;
+}
+
+interface BaseElement {
+  id: ID;
+  /** Display name. Names starting with "!!" force morph matching across slides. */
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;        // degrees clockwise
+  opacity: number;    // 0..1
+  flipH?: boolean;
+  flipV?: boolean;
+  locked?: boolean;
+  hidden?: boolean;
+  shadow?: Shadow | null;
+  /** Optional hyperlink on click during presentation. */
+  link?: { kind: 'url'; url: string } | { kind: 'slide'; slideId: ID } | { kind: 'next' | 'prev' | 'first' | 'last' | 'end' } | null;
+  /** Placeholder role from a layout — lets layouts re-flow content. */
+  placeholder?: 'title' | 'subtitle' | 'body' | 'number' | 'media';
+}
+
+export interface ShapeElement extends BaseElement {
+  type: 'shape';
+  shape: ShapeKind;
+  /** Shape adjustment (0..1), meaning depends on shape (corner radius, arrow head, star depth...). */
+  adj: number;
+  fill: Fill;
+  stroke: Stroke | null;
+  text: TextBody | null;
+}
+
+export interface TextElement extends BaseElement {
+  type: 'text';
+  text: TextBody;
+  fill: Fill;
+  stroke: Stroke | null;
+}
+
+export interface ImageCrop { l: number; t: number; r: number; b: number } // fractions removed from each side
+
+export interface ImageFilters {
+  brightness: number; // 1 = none
+  contrast: number;
+  saturate: number;
+  grayscale: number;  // 0..1
+  sepia: number;
+  blur: number;       // px
+}
+
+export interface ImageElement extends BaseElement {
+  type: 'image';
+  assetId: ID;
+  crop: ImageCrop;
+  radius: number;
+  stroke: Stroke | null;
+  filters?: ImageFilters | null;
+  /** Mask shape (for "mask with shape"). */
+  mask?: ShapeKind | null;
+  alt?: string;
+}
+
+export interface LineElement extends BaseElement {
+  type: 'line';
+  // Line endpoints are relative to the bounding box (x,y,w,h): from (x1,y1) to (x2,y2) in 0..1 fractions.
+  x1: number; y1: number; x2: number; y2: number;
+  stroke: Stroke;
+  startArrow: ArrowHead;
+  endArrow: ArrowHead;
+  /** Curvature (-1..1), 0 = straight. */
+  curve: number;
+}
+
+export interface TableCell {
+  html: string;
+  fill?: string | null;
+  colSpan?: number;
+  rowSpan?: number;
+  merged?: boolean; // covered by another cell's span
+  align?: TextAlign;
+  vAlign?: VAlign;
+}
+
+export interface TableElement extends BaseElement {
+  type: 'table';
+  cols: number[];      // column width fractions (sum 1)
+  rows: number[];      // row height fractions (sum 1)
+  cells: TableCell[][];
+  style: {
+    fontFamily: string;
+    fontSize: number;
+    color: string;
+    headerRow: boolean;
+    headerCol: boolean;
+    banded: boolean;
+    headerFill: string;
+    headerColor: string;
+    bandFill: string;
+    cellFill: string;
+    borderColor: string;
+    borderWidth: number;
+    borders: 'all' | 'horizontal' | 'outer' | 'none';
+    cellPadding: number;
+  };
+}
+
+export type ChartType = 'column' | 'bar' | 'stackedColumn' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter';
+
+export interface ChartSeries { name: string; values: number[]; color?: string }
+
+export interface ChartElement extends BaseElement {
+  type: 'chart';
+  chartType: ChartType;
+  categories: string[];
+  series: ChartSeries[];
+  options: {
+    title: string;
+    legend: 'none' | 'top' | 'bottom' | 'right';
+    gridlines: boolean;
+    dataLabels: boolean;
+    fontFamily: string;
+    fontSize: number;
+    color: string;
+    smooth: boolean;
+    min?: number | null;
+    max?: number | null;
+  };
+}
+
+export interface MediaElement extends BaseElement {
+  type: 'media';
+  kind: 'video' | 'audio' | 'embed';
+  assetId?: ID | null;
+  /** External URL (YouTube/Vimeo for embed, or a direct media URL). */
+  url?: string | null;
+  autoplay: boolean;
+  loop: boolean;
+  muted: boolean;
+  controls: boolean;
+  posterAssetId?: ID | null;
+  radius: number;
+}
+
+export interface GroupElement extends BaseElement {
+  type: 'group';
+  /** Children coordinates are relative to the group's box at its original size (cw x ch). */
+  children: SlideElement[];
+  cw: number;
+  ch: number;
+}
+
+export type SlideElement =
+  | ShapeElement | TextElement | ImageElement | LineElement
+  | TableElement | ChartElement | MediaElement | GroupElement;
+
+export type ElementType = SlideElement['type'];
+
+// ---------- Transitions ----------
+
+export type TransitionType =
+  | 'none' | 'morph' | 'fade' | 'fadeBlack' | 'push' | 'wipe' | 'split' | 'reveal' | 'cover'
+  | 'uncover' | 'zoom' | 'shape' | 'flip' | 'cube' | 'swap' | 'slide' | 'dissolve' | 'blinds';
+
+export type Direction = 'left' | 'right' | 'up' | 'down';
+
+export type MorphMode = 'objects' | 'words' | 'characters';
+
+export interface Transition {
+  type: TransitionType;
+  duration: number; // ms
+  direction: Direction;
+  morphMode: MorphMode;
+  easing: 'smooth' | 'linear' | 'easeIn' | 'easeOut' | 'spring';
+}
+
+// ---------- Animations (builds) ----------
+
+export type AnimKind = 'entrance' | 'emphasis' | 'exit' | 'motion';
+export type AnimTrigger = 'click' | 'with' | 'after';
+
+export type EntranceEffect =
+  | 'appear' | 'fade' | 'flyIn' | 'floatIn' | 'rise' | 'zoom' | 'growTurn' | 'wipe'
+  | 'split' | 'wheel' | 'bounce' | 'pop' | 'blur' | 'drop' | 'spinIn' | 'typewriter';
+export type EmphasisEffect =
+  | 'pulse' | 'spin' | 'growShrink' | 'teeter' | 'shake' | 'bounceEmph' | 'flash' | 'colorPulse' | 'transparency' | 'jiggle';
+export type ExitEffect =
+  | 'disappear' | 'fadeOut' | 'flyOut' | 'floatOut' | 'sink' | 'zoomOut' | 'shrinkTurn' | 'wipeOut'
+  | 'splitOut' | 'wheelOut' | 'popOut' | 'blurOut' | 'spinOut';
+
+export interface Animation {
+  id: ID;
+  elementId: ID;
+  kind: AnimKind;
+  effect: string; // EntranceEffect | EmphasisEffect | ExitEffect | 'path'
+  trigger: AnimTrigger;
+  delay: number;     // ms
+  duration: number;  // ms
+  direction: Direction;
+  /** Emphasis: amount (scale factor for grow, degrees for spin, opacity for transparency). */
+  amount?: number;
+  repeat?: number;
+  /** For text: animate by paragraph. */
+  byParagraph?: boolean;
+  /** Motion path: list of points relative to element center (slide px). */
+  path?: { x: number; y: number }[];
+  easing?: 'smooth' | 'linear' | 'easeIn' | 'easeOut' | 'bounce' | 'spring';
+}
+
+export interface Slide {
+  id: ID;
+  elements: SlideElement[];
+  background: Fill | null; // null => theme background
+  transition: Transition;
+  animations: Animation[];
+  notes: string;
+  hidden?: boolean;
+  layout?: string;
+  /** Auto-advance after N ms (null = only on click). */
+  advanceAfter?: number | null;
+  section?: string | null;
+}
+
+export interface Asset {
+  id: ID;
+  mime: string;
+  name: string;
+  size: number;
+  width?: number;
+  height?: number;
+  /** Remote URL (for published decks). Locally the bytes live in IndexedDB. */
+  url?: string;
+}
+
+export interface DeckSettings {
+  loop: boolean;
+  autoPlay: boolean;
+  showSlideNumbers: boolean;
+  /** Whether viewers of a published link may download a copy. */
+  allowDownload: boolean;
+}
+
+export interface Deck {
+  version: 1;
+  id: ID;
+  title: string;
+  width: number;
+  height: number;
+  theme: Theme;
+  slides: Slide[];
+  assets: Record<ID, Asset>;
+  settings: DeckSettings;
+  createdAt: number;
+  updatedAt: number;
+}

@@ -1,0 +1,273 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronLeft, ChevronRight, X, Maximize, Minimize, Grid3x3, MonitorPlay, Pause, Play as PlayIcon, RotateCcw, Minus, Plus } from 'lucide-react';
+import type { Deck } from '../model/types';
+import { Player, type PlayerControl, type PlayerState } from './Player';
+import { SlideThumb } from '../render/SlideView';
+import { preloadDeckAssets, assetUrlSync } from '../io/db';
+import { useEditor, toast } from '../store/editor';
+
+export type ChannelMsg =
+  | { type: 'cmd'; cmd: 'next' | 'prev' }
+  | { type: 'goto'; index: number; step: number }
+  | { type: 'screen'; screen: PlayerState['screen'] }
+  | { type: 'ready' }
+  | { type: 'state'; state: PlayerState }
+  | { type: 'end' };
+
+export const channelName = (id: string) => `pp-present-${id}`;
+
+/** Decode every image of the deck so the first transition never stutters. */
+export async function warmUp(deck: Deck) {
+  await preloadDeckAssets(deck);
+  const imgs = Object.values(deck.assets).filter((a) => a.mime.startsWith('image/'));
+  await Promise.all(imgs.map((a) => {
+    const u = assetUrlSync(a.id) || a.url;
+    if (!u) return null;
+    const i = new Image();
+    i.src = u;
+    return i.decode().catch(() => null);
+  }));
+  await document.fonts.ready;
+}
+
+function useIdle(ms = 2200) {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>;
+    const wake = () => { setIdle(false); clearTimeout(t); t = setTimeout(() => setIdle(true), ms); };
+    wake();
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
+    return () => { clearTimeout(t); window.removeEventListener('pointermove', wake); window.removeEventListener('pointerdown', wake); };
+  }, [ms]);
+  return idle;
+}
+
+function Laser({ on }: { on: boolean }) {
+  const [p, setP] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const m = (e: PointerEvent) => setP({ x: e.clientX, y: e.clientY });
+    window.addEventListener('pointermove', m);
+    return () => window.removeEventListener('pointermove', m);
+  }, [on]);
+  if (!on || !p) return null;
+  return <div className="laser" style={{ left: p.x, top: p.y }} />;
+}
+
+function SlideGrid({ deck, current, onPick, onClose }: { deck: Deck; current: number; onPick: (i: number) => void; onClose: () => void }) {
+  return (
+    <div className="slide-grid-overlay" onClick={onClose}>
+      <div className="slide-grid" onClick={(e) => e.stopPropagation()}>
+        {deck.slides.map((s, i) => (
+          <button key={s.id} className={'sg-item' + (i === current ? ' on' : '') + (s.hidden ? ' skipped' : '')} onClick={() => onPick(i)}>
+            <SlideThumb slide={s} theme={deck.theme} width={deck.width} height={deck.height} boxWidth={220} />
+            <span>{i + 1}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface Props {
+  deck?: Deck;
+  start: number;
+  presenter?: boolean;
+  onExit: () => void;
+  /** URL to open for the audience window in presenter mode. */
+  audienceUrl?: string;
+  channelId?: string;
+}
+
+export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUrl, channelId }: Props) {
+  const storeDeck = useEditor((s) => s.deck);
+  const docId = useEditor((s) => s.docId);
+  const deck = (deckProp || storeDeck)!;
+  const [ready, setReady] = useState(false);
+  const [fs, setFs] = useState(!!document.fullscreenElement);
+  const ref = useRef<HTMLDivElement>(null);
+  const player = useRef<PlayerControl>(null);
+  const [state, setState] = useState<PlayerState | null>(null);
+  const [grid, setGrid] = useState(false);
+  const [laser, setLaser] = useState(false);
+  const idle = useIdle();
+  const chan = useRef<BroadcastChannel | null>(null);
+  const audience = useRef<Window | null>(null);
+  const [presenterMode, setPresenterMode] = useState(!!presenter);
+
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(() => { if (alive) setReady(true); }, 1500); // never block for long
+    warmUp(deck).finally(() => { if (alive) { clearTimeout(t); setReady(true); } });
+    return () => { alive = false; clearTimeout(t); };
+  }, []); // eslint-disable-line
+
+  // Fullscreen (audience view) — presenter mode stays windowed.
+  useEffect(() => {
+    if (!presenterMode && ref.current && !document.fullscreenElement) ref.current.requestFullscreen?.().catch(() => {});
+    const onFs = () => setFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    };
+  }, [presenterMode]);
+
+  // Presenter: open audience window + channel.
+  const cid = channelId || docId || deck.id;
+  useEffect(() => {
+    if (!presenterMode) return;
+    const bc = new BroadcastChannel(channelName(cid));
+    chan.current = bc;
+    bc.onmessage = (e: MessageEvent<ChannelMsg>) => {
+      const m = e.data;
+      if (m.type === 'ready') { const s = player.current?.getState(); if (s) bc.postMessage({ type: 'goto', index: s.index, step: s.step } satisfies ChannelMsg); }
+    };
+    const url = audienceUrl || `/play/${cid}?slide=${start}`;
+    const w = window.open(url, 'pp-audience', 'popup=yes,width=1280,height=760');
+    if (!w) toast('Allow pop-ups to open the audience window, or press “Open Audience Window”.');
+    audience.current = w;
+    return () => { bc.postMessage({ type: 'end' } satisfies ChannelMsg); bc.close(); chan.current = null; try { audience.current?.close(); } catch { /* ignore */ } };
+  }, [presenterMode]); // eslint-disable-line
+
+  const send = (m: ChannelMsg) => chan.current?.postMessage(m);
+  const next = useCallback(() => { player.current?.next(); send({ type: 'cmd', cmd: 'next' }); }, []);
+  const prev = useCallback(() => { player.current?.prev(); send({ type: 'cmd', cmd: 'prev' }); }, []);
+  const goto = useCallback((i: number) => { player.current?.goto(i); send({ type: 'goto', index: i, step: 0 }); setGrid(false); }, []);
+
+  // Extra keys (G = grid, L = laser, F = fullscreen)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey) return;
+      if (e.key === 'g' || e.key === 'G' || e.key === '-') { setGrid((g) => !g); e.stopImmediatePropagation(); }
+      else if (e.key === 'l' || e.key === 'L') setLaser((x) => !x);
+      else if (e.key === 'f' || e.key === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else ref.current?.requestFullscreen?.(); }
+      else if (presenterMode) {
+        const keyNext = ['ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter', 'n', 'N'];
+        const keyPrev = ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p', 'P'];
+        if (keyNext.includes(e.key)) { e.preventDefault(); next(); }
+        else if (keyPrev.includes(e.key)) { e.preventDefault(); prev(); }
+        else if (e.key === 'Escape') onExit();
+        else if (e.key === 'b' || e.key === 'B' || e.key === 'w' || e.key === 'W') {
+          const s = e.key.toLowerCase() === 'b' ? 'black' : 'white';
+          const cur = player.current?.getState().screen;
+          const nx = cur === s ? 'none' : s;
+          player.current?.setScreen(nx); send({ type: 'screen', screen: nx });
+        }
+      }
+    };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [presenterMode, next, prev, onExit]);
+
+  const startIdx = Math.min(Math.max(0, start), deck.slides.length - 1);
+
+  if (presenterMode) {
+    return createPortal(
+      <PresenterView deck={deck} start={startIdx} playerRef={player} state={state} setState={setState}
+        onNext={next} onPrev={prev} onGoto={goto} onExit={onExit}
+        onReopen={() => { const w = window.open(audienceUrl || `/play/${cid}?slide=${state?.index ?? start}`, 'pp-audience', 'popup=yes,width=1280,height=760'); audience.current = w; }}
+        onSingle={() => { send({ type: 'end' }); setPresenterMode(false); }} />,
+      document.body,
+    );
+  }
+
+  return createPortal(
+    <div ref={ref} className={'slideshow' + (idle ? ' idle' : '') + (laser ? ' laser-on' : '')}>
+      {ready ? (
+        <Player ref={player} deck={deck} startIndex={startIdx} onExit={onExit} onState={setState} />
+      ) : <div className="ss-loading"><div className="spinner" /></div>}
+      <div className="player-controls glass" onClick={(e) => e.stopPropagation()}>
+        <button title="Previous (←)" onClick={prev}><ChevronLeft size={18} /></button>
+        <span className="pc-count">{state ? `${state.index + 1} / ${state.total}` : ''}</span>
+        <button title="Next (→)" onClick={next}><ChevronRight size={18} /></button>
+        <span className="pc-sep" />
+        <button title="All slides (G)" onClick={() => setGrid(true)}><Grid3x3 size={16} /></button>
+        <button title="Laser pointer (L)" className={laser ? 'on' : ''} onClick={() => setLaser(!laser)}><span className="pc-laser" /></button>
+        <button title={fs ? 'Exit full screen (F)' : 'Full screen (F)'} onClick={() => (document.fullscreenElement ? document.exitFullscreen() : ref.current?.requestFullscreen?.())}>{fs ? <Minimize size={16} /> : <Maximize size={16} />}</button>
+        <button title="End slideshow (Esc)" onClick={onExit}><X size={17} /></button>
+      </div>
+      <Laser on={laser} />
+      {grid && <SlideGrid deck={deck} current={state?.index ?? 0} onPick={goto} onClose={() => setGrid(false)} />}
+    </div>,
+    document.body,
+  );
+}
+
+// ============================================================================
+// Presenter view
+// ============================================================================
+
+function fmtTime(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m)) + ':' + String(ss).padStart(2, '0');
+}
+
+function PresenterView({ deck, start, playerRef, state, setState, onNext, onPrev, onGoto, onExit, onReopen, onSingle }: {
+  deck: Deck; start: number; playerRef: React.RefObject<PlayerControl | null>; state: PlayerState | null; setState: (s: PlayerState) => void;
+  onNext: () => void; onPrev: () => void; onGoto: (i: number) => void; onExit: () => void; onReopen: () => void; onSingle: () => void;
+}) {
+  const [t0, setT0] = useState(() => Date.now());
+  const [paused, setPaused] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const [notesSize, setNotesSize] = useState(() => Number(localStorage.getItem('pp.notesSize')) || 22);
+  const [grid, setGrid] = useState(false);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  useEffect(() => { localStorage.setItem('pp.notesSize', String(notesSize)); }, [notesSize]);
+  const elapsed = (paused ?? now) - t0;
+  const idx = state?.index ?? start;
+  const slide = deck.slides[idx];
+  let nextIdx = idx + 1;
+  while (deck.slides[nextIdx]?.hidden) nextIdx++;
+  const nextSlide = deck.slides[nextIdx];
+  const buildsLeft = state ? state.steps - state.step : 0;
+
+  return (
+    <div className="presenter">
+      <header className="pv-top">
+        <div className="pv-clock">{new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+        <div className="pv-timer">
+          <span className={paused ? 'paused' : ''}>{fmtTime(elapsed)}</span>
+          <button className="pv-btn" title={paused ? 'Resume' : 'Pause'} onClick={() => { if (paused) { setT0(t0 + (Date.now() - paused)); setPaused(null); } else setPaused(Date.now()); }}>{paused ? <PlayIcon size={14} /> : <Pause size={14} />}</button>
+          <button className="pv-btn" title="Reset timer" onClick={() => { setT0(Date.now()); setPaused(null); }}><RotateCcw size={14} /></button>
+        </div>
+        <div className="pv-right">
+          <button className="pv-btn wide" onClick={onReopen}><MonitorPlay size={14} /> Open Audience Window</button>
+          <button className="pv-btn wide" onClick={onSingle}>Play Without Presenter View</button>
+          <button className="pv-btn wide danger" onClick={onExit}>End Show</button>
+        </div>
+      </header>
+      <div className="pv-main">
+        <div className="pv-current">
+          <div className="pv-label">Current — Slide {idx + 1} of {deck.slides.length}{buildsLeft > 0 ? ` · ${buildsLeft} build${buildsLeft > 1 ? 's' : ''} remaining` : ''}</div>
+          <div className="pv-stage" onClick={onNext}>
+            <Player ref={playerRef} deck={deck} startIndex={start} interactive={false} onState={setState} />
+          </div>
+        </div>
+        <div className="pv-side">
+          <div className="pv-label">Next</div>
+          <div className="pv-next">
+            {nextSlide ? <SlideThumb slide={nextSlide} theme={deck.theme} width={deck.width} height={deck.height} boxWidth={360} /> : <div className="pv-end">End of slideshow</div>}
+          </div>
+          <div className="pv-notes-head">
+            <span className="pv-label">Notes</span>
+            <span>
+              <button className="pv-btn" title="Smaller" onClick={() => setNotesSize(Math.max(12, notesSize - 2))}><Minus size={13} /></button>
+              <button className="pv-btn" title="Larger" onClick={() => setNotesSize(Math.min(64, notesSize + 2))}><Plus size={13} /></button>
+            </span>
+          </div>
+          <div className="pv-notes" style={{ fontSize: notesSize }}>{slide?.notes || <span className="pv-empty">No notes for this slide.</span>}</div>
+        </div>
+      </div>
+      <footer className="pv-bottom">
+        <button className="pv-btn big" onClick={onPrev}><ChevronLeft size={20} /> Previous</button>
+        <button className="pv-btn big" onClick={() => setGrid(true)}><Grid3x3 size={16} /> Slides</button>
+        <button className="pv-btn big primary" onClick={onNext}>Next <ChevronRight size={20} /></button>
+      </footer>
+      {grid && <SlideGrid deck={deck} current={idx} onPick={(i) => { onGoto(i); setGrid(false); }} onClose={() => setGrid(false)} />}
+    </div>
+  );
+}

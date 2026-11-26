@@ -1,0 +1,23 @@
+import puppeteer from 'puppeteer-core';
+import fs from 'fs';
+const throttle = Number(process.argv[2] || 6);
+const out = process.argv[3];
+const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--disable-gpu-compositing'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1366, height: 768 });
+await page.goto('http://localhost:4173/__test', { waitUntil: 'networkidle0' });
+await page.evaluate(() => document.fonts.ready);
+await new Promise((r) => setTimeout(r, 1000));
+const cdp = await page.target().createCDPSession();
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+await page.keyboard.press('ArrowRight');
+await new Promise((r) => setTimeout(r, 1500));
+await page.tracing.start({ path: out, categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink', 'v8.execute', 'disabled-by-default-v8.gc'] });
+await new Promise((r) => setTimeout(r, 1200));
+await page.tracing.stop();
+await browser.close();
+const t = JSON.parse(fs.readFileSync(out, 'utf8'));
+const ev = (t.traceEvents || t).filter((e) => e.ph === 'X' && e.dur > 5000);
+const agg = {};
+for (const e of ev) { const k = e.name; agg[k] = agg[k] || { n: 0, max: 0, tot: 0 }; agg[k].n++; agg[k].tot += e.dur; agg[k].max = Math.max(agg[k].max, e.dur); }
+console.log(Object.entries(agg).sort((a, b) => b[1].max - a[1].max).slice(0, 25).map(([k, v]) => `${k.padEnd(40)} n=${v.n} max=${(v.max/1000).toFixed(1)}ms tot=${(v.tot/1000).toFixed(1)}ms`).join('\n'));

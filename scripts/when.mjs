@@ -1,0 +1,21 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', '--disable-gpu-compositing'] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1366, height: 768 });
+await page.goto('http://localhost:4173/__test', { waitUntil: 'networkidle0' });
+await page.evaluate(() => document.fonts.ready);
+await new Promise((r) => setTimeout(r, 1500));
+const cdp = await page.target().createCDPSession();
+await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+await page.evaluate(() => {
+  window.__f = []; let last = performance.now();
+  window.addEventListener('keydown', () => { window.__k = performance.now(); }, true);
+  const f = (t) => { window.__f.push([t, t - last]); last = t; if (window.__f.length < 300) requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+});
+await new Promise((r) => setTimeout(r, 300));
+await page.keyboard.press('ArrowRight');
+await new Promise((r) => setTimeout(r, 3000));
+const r = await page.evaluate(() => ({ k: window.__k, f: window.__f }));
+for (const [t, d] of r.f) if (d > 30) console.log(`long frame ${d.toFixed(0)}ms at ${(t - r.k).toFixed(0)}ms after keydown`);
+await browser.close();

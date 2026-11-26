@@ -1,0 +1,59 @@
+/* Slide rendering — must be identical in editor, thumbnails, player and morph. */
+
+.slide {
+  contain: layout paint style;
+  -webkit-font-smoothing: antialiased;
+  font-kerning: normal;
+  font-synthesis: none;
+  color: #000;
+  user-select: none;
+  -webkit-user-select: none;
+  isolation: isolate;
+}
+.slide .el { position: absolute; transform-origin: 50% 50%; }
+.slide img { -webkit-user-drag: none; }
+
+.tb { outline: none; }
+.tb p { margin: 0 0 var(--pspace, 0); }
+.tb p:last-child, .tb li:last-child { margin-bottom: 0; }
+.tb ul, .tb ol { margin: 0 0 var(--pspace, 0); padding-left: 1.15em; }
+.tb ul ul, .tb ol ol, .tb ul ol, .tb ol ul { margin: 0; }
+.tb li { margin: 0 0 var(--pspace, 0); padding-left: 0.15em; }
+.tb ul { list-style: disc; }
+.tb ul ul { list-style: circle; }
+.tb ol { list-style: decimal; }
+.tb ol ol { list-style: lower-alpha; }
+.tb a { color: inherit; text-decoration: underline; text-underline-offset: 0.12em; }
+.tb mark { background: #ffe066; color: inherit; padding: 0 .05em; }
+.tb code { font-family: "JetBrains Mono Variable", ui-monospace, monospace; font-size: 0.9em; }
+.tb:empty::before { content: "\200b"; }
+
+.ptable td .tb p { margin: 0; }
+
+.img-missing { position: absolute; inset: 0; background: repeating-conic-gradient(#d8d8dc 0 25%, #ececf0 0 50%) 0 0 / 40px 40px; }
+.media-ph {
+  display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.75);
+  font: 600 32px/1 "Inter Variable", system-ui; background: linear-gradient(135deg, #2c2c30, #111) !important;
+}
+.media-ph.audio { background: rgba(127,127,127,.18) !important; color: inherit; border-radius: 48px; font-size: 28px; }
+
+/* Morph stage */
+.mo-item, .mo-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.mo-item { will-change: opacity; }
+.mo-layer { will-change: transform, opacity; }
+.mo-geom { will-change: transform; }
+.mo-tok { position: absolute; left: 0; top: 0; white-space: pre; transform-origin: 0 0; will-change: transform; }
+.markers-only .tb, .markers-only .tb * { color: transparent !important; -webkit-text-fill-color: transparent; text-shadow: none !important; text-decoration-color: transparent !important; }
+.markers-only .tb li::marker { color: var(--marker-color); -webkit-text-fill-color: var(--marker-color); }
+
+/* Player */
+.player { position: absolute; inset: 0; background: #000; overflow: hidden; cursor: default; }
+.player-stage { contain: strict; }
+.player-layer { position: absolute; inset: 0; transform-origin: 50% 50%; }
+.player-3d { position: absolute; inset: 0; transform-style: preserve-3d; }
+.player-prefetch { visibility: hidden; pointer-events: none; z-index: -1; }
+.player-black { position: absolute; inset: 0; background: #000; }
+.player-end { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.6); font: 500 32px var(--font-ui); background: #000; }
+.player-screen { position: absolute; inset: 0; z-index: 50; }
+.player-screen.black { background: #000; }
+.player-screen.white { background: #fff; }
