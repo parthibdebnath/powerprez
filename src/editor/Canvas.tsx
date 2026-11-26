@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SlideElement, LineElement, ImageElement } from '../model/types';
 import {
-  useEditor, beginGesture, endGesture, updateElements, select, findSlide, update,
+  useEditor, beginGesture, endGesture, updateElements, select, findSlide, update, activeContainer, enterGroup,
 } from '../store/editor';
+import { worldify, setWorldBox, findDeep, pathTo, fitGroup, bakeScale, worldBox, type RB } from '../model/groupGeom';
 import { SlideView } from '../render/SlideView';
-import { ElementView, TableView, elementBoxStyle } from '../render/ElementView';
+import { ElementView, TableView, elementBoxStyle, EditingTextCtx } from '../render/ElementView';
 import { TextEditor, setPendingCaret } from './TextEditor';
 import { TableCellEditor } from './TableCellEditor';
 import { resizeBox, snapTargets, snapMove, guidesFor, snapValue, HANDLE_DIR, type Handle, type Guide, type RBox } from './geometry';
@@ -34,6 +35,7 @@ export function Canvas() {
   const selection = useEditor((s) => s.selection);
   const editingId = useEditor((s) => s.editingId);
   const cropId = useEditor((s) => s.cropId);
+  const groupPath = useEditor((s) => s.groupPath);
   const zoom = useEditor((s) => s.zoom);
   const showGrid = useUI((s) => s.grid);
   const snapGrid = useUI((s) => s.snapGrid);
@@ -90,18 +92,57 @@ export function Canvas() {
     return { x: (cx - r.left) / scale, y: (cy - r.top) / scale };
   }, [scale]);
 
-  const elements = slide?.elements ?? [];
+  const slideEls = slide?.elements ?? [];
+  // The objects being edited: the slide's, or the entered group's children — expressed
+  // in slide coordinates so every tool (overlay, drag, resize, rotate, snap) is depth-agnostic.
+  const container = useMemo(() => activeContainer(slideEls, groupPath), [slideEls, groupPath]);
+  const elements = useMemo(() => (groupPath.length ? container.map((e) => worldify(slideEls, e)) : container), [container, slideEls, groupPath.length]);
   const elById = useMemo(() => new Map(elements.map((e) => [e.id, e])), [elements]);
+  const snapEls = useMemo(() => (groupPath.length ? [...slideEls.filter((e) => e.id !== groupPath[0]), ...elements] : elements), [slideEls, elements, groupPath]);
+  const groupOutline = useMemo(() => (groupPath.length ? worldBox(slideEls, groupPath[groupPath.length - 1]) : null), [slideEls, groupPath]);
+
+  /** Write slide-space boxes back to elements at any group depth. */
+  const applyBoxes = (boxes: Map<string, RB>, extra?: (el: SlideElement) => void) => {
+    const sid = useEditor.getState().slideId;
+    update((d) => {
+      const sl = findSlide(d, sid);
+      if (!sl) return;
+      boxes.forEach((b, id) => {
+        setWorldBox(sl.elements as SlideElement[], id, b);
+        if (extra) { const el = findDeep(sl.elements as SlideElement[], id); if (el) extra(el); }
+      });
+    });
+  };
+
+  /** Resolve a DOM target to the object the user means at the current editing depth. */
+  const resolveHit = (t: Element | null): { id: string | null; outside: boolean } => {
+    const chain: string[] = [];
+    let n = t?.closest<HTMLElement>('[data-el]') ?? null;
+    while (n && stageRef.current?.contains(n)) { chain.push(n.dataset.el!); n = n.parentElement?.closest<HTMLElement>('[data-el]') ?? null; }
+    if (!chain.length) return { id: null, outside: false };
+    if (!groupPath.length) return { id: chain[chain.length - 1], outside: false };
+    const gid = groupPath[groupPath.length - 1];
+    const i = chain.indexOf(gid);
+    if (i > 0) return { id: chain[i - 1], outside: false };
+    if (i === 0) return { id: null, outside: false };
+    return { id: chain[chain.length - 1], outside: true };
+  };
 
   // ---------- Auto-height text boxes ----------
   // Only re-measure when something that affects text height changed (not on moves).
   const textSig = useMemo(() => {
     if (!slide) return '';
     let sig = editingId || '';
-    for (const e of slide.elements) if (e.type === 'text' && e.text.autofit === 'resize') sig += `|${e.id}:${e.w}:${e.h}`;
+    const walk = (els: SlideElement[]) => { for (const e of els) { if (e.type === 'text' && e.text.autofit === 'resize') sig += `|${e.id}:${e.w}:${e.h}`; else if (e.type === 'group') walk(e.children); } };
+    walk(slide.elements);
     return sig;
   }, [slide, editingId]);
-  const textBodies = useMemo(() => slide?.elements.filter((e) => e.type === 'text').map((e) => (e.type === 'text' ? e.text : null)), [slide]);
+  const textBodies = useMemo(() => {
+    const out: unknown[] = [];
+    const walk = (els: SlideElement[]) => { for (const e of els) { if (e.type === 'text') out.push(e.text); else if (e.type === 'group') walk(e.children); } };
+    if (slide) walk(slide.elements);
+    return out;
+  }, [slide]);
   const lastBodies = useRef<unknown[] | undefined>(undefined);
   const bodiesChanged = !lastBodies.current || !textBodies || lastBodies.current.length !== textBodies.length || textBodies.some((b, i) => b !== lastBodies.current![i]);
   if (bodiesChanged) lastBodies.current = textBodies;
@@ -112,7 +153,10 @@ export function Canvas() {
     if (!stage || !slide) return;
     const measure = () => {
       const fixes: [string, number][] = [];
-      for (const e of slide.elements) {
+      const all: SlideElement[] = [];
+      const walk = (els: SlideElement[]) => { for (const e of els) { all.push(e); if (e.type === 'group') walk(e.children); } };
+      walk(slide.elements);
+      for (const e of all) {
         if (e.type !== 'text' || e.text.autofit !== 'resize') continue;
         const host = stage.querySelector<HTMLElement>(`[data-el="${CSS.escape(e.id)}"] .tb`) ||
           (editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : null);
@@ -126,7 +170,14 @@ export function Canvas() {
         update((d) => {
           const s = findSlide(d, st.slideId);
           if (!s) return;
-          for (const [id, h] of fixes) { const el = s.elements.find((x) => x.id === id); if (el) el.h = h; }
+          for (const [id, h] of fixes) {
+            const els = s.elements as SlideElement[];
+            const el = findDeep(els, id);
+            if (!el) continue;
+            el.h = h;
+            const chain = pathTo(els, id) || [];
+            for (let i = chain.length - 1; i >= 0; i--) fitGroup(chain[i]); // keep enclosing groups tight
+          }
         }, { history: false });
       }
     };
@@ -166,8 +217,14 @@ export function Canvas() {
     if (st.cropId) useEditor.setState({ cropId: null });
     (document.activeElement as HTMLElement | null)?.blur?.();
     const p = toSlide(e.clientX, e.clientY);
-    const host = t.closest<HTMLElement>('[data-el]');
-    const hit = host && stageRef.current?.contains(host) ? elById.get(host.dataset.el!) : null;
+    const res = resolveHit(t);
+    let hit = res.id ? elById.get(res.id) ?? null : null;
+    if (res.outside) {
+      // Clicked outside the group being edited: leave group editing and select normally.
+      useEditor.setState({ groupPath: [] });
+      hit = res.id ? (slideEls.find((x) => x.id === res.id) ?? null) : null;
+    }
+    const byId = res.outside ? new Map(slideEls.map((x) => [x.id, x])) : elById;
     // Allow clicking through to an element under the selection box
     const multi = e.shiftKey || e.metaKey || e.ctrlKey;
     if (hit) {
@@ -175,12 +232,18 @@ export function Canvas() {
       if (multi) sel = sel.includes(hit.id) ? sel.filter((x) => x !== hit.id) : [...sel, hit.id];
       else if (!sel.includes(hit.id)) sel = [hit.id];
       select(sel);
-      const ids = sel.filter((id) => { const el = elById.get(id); return el && !el.locked; });
+      const ids = sel.filter((id) => { const el = byId.get(id); return el && !el.locked; });
       if (!ids.length || (multi && !sel.includes(hit.id))) return;
-      const orig = new Map(ids.map((id) => { const el = elById.get(id)!; return [id, { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot }]; }));
+      const orig = new Map(ids.map((id) => { const el = byId.get(id)!; return [id, { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot }]; }));
       op.current = { kind: 'move', start: p, orig, ids, started: false, dup: e.altKey, pointerId: e.pointerId };
     } else {
       if (!multi) select([]);
+      // empty canvas click while inside a group leaves the group
+      if (!multi && !res.id && groupPath.length && !res.outside) {
+        const gb = groupOutline;
+        const inside = gb && p.x >= gb.x && p.y >= gb.y && p.x <= gb.x + gb.w && p.y <= gb.y + gb.h && !gb.rot;
+        if (!inside) useEditor.setState({ groupPath: [] });
+      }
       op.current = { kind: 'marquee', start: p, additive: multi ? st.selection : [] };
     }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -234,17 +297,17 @@ export function Canvas() {
           const st = useEditor.getState();
           const sl = findSlide(st.deck!, st.slideId)!;
           o.ids = ns;
-          o.orig = new Map(ns.map((id) => { const el = sl.elements.find((x) => x.id === id)!; return [id, { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot }]; }));
+          o.orig = new Map(ns.map((id) => [id, worldBox(sl.elements, id)!] as [string, RB]).filter(([, b]) => !!b));
         }
       }
       if (shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       flush(() => {
         const exclude = new Set(o.ids);
-        const boxes = [...o.orig.values()].map((b) => ({ ...b, x: b.x + dx, y: b.y + dy }));
-        const u = unionBox(boxes)!;
+        const moved = [...o.orig.values()].map((b) => ({ ...b, x: b.x + dx, y: b.y + dy }));
+        const u = unionBox(moved)!;
         let sdx = 0, sdy = 0, gs: Guide[] = [];
         if (!noSnap) {
-          const tg = snapTargets(elements, exclude, W, H);
+          const tg = snapTargets(snapEls, exclude, W, H);
           const r = snapMove(u, tg, thr);
           sdx = shift && dx === 0 ? 0 : r.dx; sdy = shift && dy === 0 ? 0 : r.dy;
           gs = guidesFor({ ...u, x: u.x + sdx, y: u.y + sdy }, tg, 0.5);
@@ -253,7 +316,9 @@ export function Canvas() {
             if (!r.dy) sdy = Math.round(u.y / GRID) * GRID - u.y;
           }
         }
-        updateElements(o.ids, (el) => { const b = o.orig.get(el.id)!; el.x = Math.round((b.x + dx + sdx) * 10) / 10; el.y = Math.round((b.y + dy + sdy) * 10) / 10; });
+        const boxes = new Map<string, RB>();
+        o.orig.forEach((b, id) => boxes.set(id, { ...b, x: Math.round((b.x + dx + sdx) * 10) / 10, y: Math.round((b.y + dy + sdy) * 10) / 10 }));
+        applyBoxes(boxes);
         setGuides(gs);
         setInfo({ text: `x ${Math.round(u.x + sdx)}  y ${Math.round(u.y + sdy)}`, x: cx, y: cy });
       });
@@ -266,7 +331,7 @@ export function Canvas() {
         let gs: Guide[] = [];
         // Snap moving edges for unrotated boxes
         if (!noSnap && !o.box.rot && !keep) {
-          const tg = snapTargets(elements, new Set(o.ids), W, H);
+          const tg = snapTargets(snapEls, new Set(o.ids), W, H);
           const [hx, hy] = HANDLE_DIR[o.handle];
           if (hx) {
             const edge = hx > 0 ? nb.x + nb.w : nb.x;
@@ -283,17 +348,17 @@ export function Canvas() {
         nb = { ...nb, w: Math.max(4, nb.w), h: Math.max(4, nb.h) };
         const ob = o.box;
         const sx = nb.w / ob.w, sy = nb.h / ob.h;
-        updateElements(o.ids, (el) => {
-          const b = o.orig.get(el.id)!;
-          if (o.ids.length === 1) {
-            el.x = nb.x; el.y = nb.y; el.w = nb.w; el.h = nb.h;
-          } else {
+        const boxes = new Map<string, RB>();
+        o.orig.forEach((b, id) => {
+          if (o.ids.length === 1) boxes.set(id, { ...nb, rot: b.rot });
+          else {
+            const w = b.w * sx, h = b.h * sy;
             const ccx = nb.x + (b.x + b.w / 2 - ob.x) * sx, ccy = nb.y + (b.y + b.h / 2 - ob.y) * sy;
-            el.w = b.w * sx; el.h = b.h * sy; el.x = ccx - el.w / 2; el.y = ccy - el.h / 2;
+            boxes.set(id, { x: ccx - w / 2, y: ccy - h / 2, w, h, rot: b.rot });
           }
-          if (el.type === 'text' && el.text.autofit === 'resize' && HANDLE_DIR[o.handle][1] !== 0) el.text.autofit = 'none';
-          if (el.type === 'group') { /* children scale via cw/ch until commit */ }
         });
+        const vertical = HANDLE_DIR[o.handle][1] !== 0;
+        applyBoxes(boxes, (el) => { if (el.type === 'text' && el.text.autofit === 'resize' && vertical) el.text.autofit = 'none'; });
         setGuides(gs);
         setInfo({ text: `w ${Math.round(nb.w)}  h ${Math.round(nb.h)}`, x: cx, y: cy });
       });
@@ -308,15 +373,15 @@ export function Canvas() {
           else { const near = Math.round(r / 90) * 90; if (Math.abs(r - near) < 3) r = near; }
           d = r - single.rot;
         } else if (shift) d = Math.round(d / 15) * 15;
-        updateElements(o.ids, (el) => {
-          const b = o.orig.get(el.id)!;
-          el.rot = Math.round((((b.rot + d) % 360) + 360) % 360 * 10) / 10;
+        const boxes = new Map<string, RB>();
+        o.orig.forEach((b, id) => {
+          const rot = Math.round((((b.rot + d) % 360) + 360) % 360 * 10) / 10;
           if (o.groupCenter) {
-            const c0 = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-            const c1 = rotatePt(c0, o.center, d);
-            el.x = c1.x - b.w / 2; el.y = c1.y - b.h / 2;
-          }
+            const c1 = rotatePt({ x: b.x + b.w / 2, y: b.y + b.h / 2 }, o.center, d);
+            boxes.set(id, { x: c1.x - b.w / 2, y: c1.y - b.h / 2, w: b.w, h: b.h, rot });
+          } else boxes.set(id, { ...b, rot });
         });
+        applyBoxes(boxes);
         const r0 = single ? (((single.rot + d) % 360) + 360) % 360 : d;
         setInfo({ text: `${Math.round(r0)}°`, x: cx, y: cy });
       });
@@ -333,16 +398,15 @@ export function Canvas() {
           const len = Math.hypot(q.x - fixed.x, q.y - fixed.y);
           q = { x: fixed.x + Math.cos(sn) * len, y: fixed.y + Math.sin(sn) * len };
         } else if (!noSnap) {
-          const tg = snapTargets(elements, new Set([L.id]), W, H);
+          const tg = snapTargets(snapEls, new Set([L.id]), W, H);
           const sx2 = snapValue(q.x, tg.xs, thr), sy2 = snapValue(q.y, tg.ys, thr);
           if (sx2 != null) q.x = sx2;
           if (sy2 != null) q.y = sy2;
         }
         const P1 = o.end === 1 ? q : A, P2 = o.end === 2 ? q : B;
         const x = Math.min(P1.x, P2.x), y = Math.min(P1.y, P2.y), w = Math.abs(P1.x - P2.x), h = Math.abs(P1.y - P2.y);
-        updateElements([L.id], (el) => {
+        applyBoxes(new Map([[L.id, { x, y, w, h, rot: 0 }]]), (el) => {
           if (el.type !== 'line') return;
-          el.x = x; el.y = y; el.w = w; el.h = h; el.rot = 0;
           el.x1 = w ? (P1.x - x) / w : 0.5; el.y1 = h ? (P1.y - y) / h : 0.5;
           el.x2 = w ? (P2.x - x) / w : 0.5; el.y2 = h ? (P2.y - y) / h : 0.5;
         });
@@ -381,19 +445,8 @@ export function Canvas() {
       // Bake group scaling into children so text never stays stretched.
       const st = useEditor.getState();
       const sl = findSlide(st.deck!, st.slideId)!;
-      const groups = o.ids.map((id) => sl.elements.find((x) => x.id === id)).filter((x) => x?.type === 'group');
-      if (groups.length) {
-        updateElements(groups.map((g) => g!.id), (g) => {
-          if (g.type !== 'group') return;
-          const sx = g.w / g.cw, sy = g.h / g.ch;
-          const scaleEl = (k: SlideElement) => {
-            k.x *= sx; k.y *= sy; k.w *= sx; k.h *= sy;
-            if (k.type === 'group') { k.cw *= sx; k.ch *= sy; k.children.forEach(scaleEl); }
-          };
-          g.children.forEach(scaleEl);
-          g.cw = g.w; g.ch = g.h;
-        });
-      }
+      const groups = o.ids.map((id) => findDeep(sl.elements, id)).filter((x) => x?.type === 'group');
+      if (groups.length) updateElements(groups.map((g) => g!.id), (g) => { if (g.type === 'group') bakeScale(g); });
     }
     if (o.kind !== 'marquee') endGesture();
   };
@@ -402,9 +455,20 @@ export function Canvas() {
     // Pointer capture retargets dblclick to the scroll container — hit-test by coordinates instead.
     const t = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null) ?? (e.target as HTMLElement);
     if (t.closest('.text-editor-host, .tb.editing')) return;
-    const host = t.closest<HTMLElement>('[data-el]');
-    const el = host ? elById.get(host.dataset.el!) : null;
+    const res = resolveHit(t);
+    if (res.outside) return;
+    const el = res.id ? elById.get(res.id) : null;
     if (!el || el.locked) return;
+    if (el.type === 'group') {
+      // Enter the group and select the object under the pointer (PowerPoint/Keynote behaviour).
+      enterGroup(el.id);
+      const chain: string[] = [];
+      let n = t.closest<HTMLElement>('[data-el]');
+      while (n && stageRef.current?.contains(n)) { chain.push(n.dataset.el!); n = n.parentElement?.closest<HTMLElement>('[data-el]') ?? null; }
+      const i = chain.indexOf(el.id);
+      if (i > 0) useEditor.setState({ selection: [chain[i - 1]] });
+      return;
+    }
     if (el.type === 'text' || (el.type === 'shape' && el.text)) {
       setPendingCaret({ x: e.clientX, y: e.clientY });
       useEditor.setState({ selection: [el.id], editingId: el.id });
@@ -423,8 +487,9 @@ export function Canvas() {
   const onContextMenu = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
     if (t.closest('.text-editor-host, .tb.editing')) return; // native menu for spelling
-    const host = t.closest<HTMLElement>('[data-el]');
-    const el = host ? elById.get(host.dataset.el!) : null;
+    const res = resolveHit(t);
+    if (res.outside) useEditor.setState({ groupPath: [] });
+    const el = res.id ? (res.outside ? slideEls.find((x) => x.id === res.id) : elById.get(res.id)) : null;
     if (el && !useEditor.getState().selection.includes(el.id)) select([el.id]);
     if (el || useEditor.getState().selection.length) openContextMenu(e, elementMenu());
     else openContextMenu(e, canvasMenu(toSlide(e.clientX, e.clientY)));
@@ -486,6 +551,7 @@ export function Canvas() {
       <div className="canvas-inner" style={{ width: innerW, height: innerH }}>
         <div ref={slideRef} className="canvas-slide" style={{ left, top, width: W * scale, height: H * scale }}>
           <div ref={stageRef} className="canvas-stage" style={{ width: W, height: H, transform: `scale(${scale})` }}>
+            <EditingTextCtx.Provider value={editingId}>
             <SlideView slide={slide} theme={deck.theme} width={W} height={H} mode="edit" renderOverride={renderOverride}>
               {editingEl && !tableCell && (editingEl.type === 'text' || editingEl.type === 'shape') && (editingEl.type === 'text' ? editingEl.text : editingEl.text) && (
                 <TextEditor key={editingEl.id} el={editingEl} body={editingEl.type === 'text' ? editingEl.text : editingEl.text!} theme={deck.theme} />
@@ -494,6 +560,7 @@ export function Canvas() {
                 <TableCellEditor key={editingId!} el={editingEl} r={Number(tableCell[1])} c={Number(tableCell[2])} theme={deck.theme} stage={stageRef.current} />
               )}
             </SlideView>
+            </EditingTextCtx.Provider>
           </div>
           {cropEl && <CropOverlay el={cropEl} scale={scale} toSlide={toSlide} />}
           {!cropEl && (
@@ -504,6 +571,7 @@ export function Canvas() {
               guides={guides}
               marquee={marquee}
               grid={showGrid ? GRID : 0}
+              groupBox={groupOutline}
               onHandle={startHandle}
             />
           )}

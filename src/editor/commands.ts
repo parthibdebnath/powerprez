@@ -3,13 +3,14 @@ import type {
   SlideElement, Slide, Deck, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
 } from '../model/types';
 import {
-  useEditor, update, updateSlide, select, currentSlide, findSlide, toast, selectedElements, setSlide, updateElements,
+  useEditor, update, updateSlide, select, currentSlide, findSlide, toast, selectedElements, setSlide, updateElements, activeContainer,
 } from '../store/editor';
+import { collectIds, findDeep, worldBox, setWorldBox, toParent, worldify } from '../model/groupGeom';
 import {
   makeText, makeShape, makeLine, makeImage, makeTable, makeChart, makeMedia, makeSlide, makeAnimation,
   cloneWithNewIds, DEFAULT_TRANSITION, TRANSITION_DEFAULT_DURATION, textBody,
 } from '../model/defaults';
-import { uid, unionBox, aabb, textToHtml, escapeHtml, rotatePt } from '../model/util';
+import { uid, unionBox, aabb, textToHtml, escapeHtml } from '../model/util';
 import { importImage, importMedia, pickFiles } from '../io/images';
 import { sanitizeHtml } from '../render/sanitize';
 import { stripInline, setListType } from './textOps';
@@ -29,6 +30,7 @@ function allIds(els: readonly SlideElement[], out = new Set<string>()): Set<stri
 
 export function insertElements(els: SlideElement[], opts: { select?: boolean; slideId?: ID } = {}) {
   const slideId = opts.slideId ?? S().slideId;
+  if (S().groupPath.length) useEditor.setState({ groupPath: [] }); // new objects go on the slide
   // Element ids must be unique per slide (including inside groups); re-id any clash.
   const target = findSlide(S().deck!, slideId);
   const taken = allIds(target?.elements ?? []);
@@ -188,34 +190,85 @@ export async function insertImageFromUrl(url: string) {
 // Selection-level edits
 // ============================================================================
 
+/** The element array being edited on a slide draft: the slide, or the entered group's children. */
+function container(sl: Draft<Slide>): Draft<SlideElement>[] {
+  return activeContainer(sl.elements as Draft<SlideElement>[]);
+}
+const replaceAll = <T,>(arr: T[], next: T[]) => { arr.splice(0, arr.length, ...next); };
+
 export function deleteSelection() {
-  const { selection, slideId } = S();
+  const { selection, slideId, groupPath } = S();
   if (!selection.length) return;
   const ids = new Set(selection);
+  let removedGroup = false;
   update((d) => {
     const s = findSlide(d, slideId);
     if (!s) return;
-    s.elements = s.elements.filter((e) => !ids.has(e.id) || e.locked);
-    s.animations = s.animations.filter((a) => s.elements.some((e) => e.id === a.elementId));
+    const c = container(s);
+    replaceAll(c, c.filter((e) => !ids.has(e.id) || e.locked));
+    // An entered group that became empty disappears (like PowerPoint).
+    if (groupPath.length && !c.length) {
+      const gid = groupPath[groupPath.length - 1];
+      const parent = activeContainer(s.elements as Draft<SlideElement>[], groupPath.slice(0, -1));
+      replaceAll(parent, parent.filter((e) => e.id !== gid));
+      removedGroup = true;
+    }
+    const alive = collectIds(s.elements as SlideElement[]);
+    s.animations = s.animations.filter((a) => alive.has(a.elementId));
   });
+  if (removedGroup) useEditor.setState({ groupPath: groupPath.slice(0, -1) });
   select([]);
 }
 
 export function duplicateSelection(offset = 30) {
   const els = selectedElements();
   if (!els.length) return;
+  const { slideId, groupPath } = S();
+  if (!groupPath.length) {
+    insertElements(els.map((e) => { const c = cloneWithNewIds(e); c.x += offset; c.y += offset; c.locked = false; return c; }));
+    return;
+  }
+  // inside a group: copies stay in the group
   const copies = els.map((e) => { const c = cloneWithNewIds(e); c.x += offset; c.y += offset; c.locked = false; return c; });
-  insertElements(copies);
+  update((d) => { const s = findSlide(d, slideId); if (s) container(s).push(...(copies as Draft<SlideElement>[])); });
+  select(copies.map((c) => c.id));
 }
 
 export function selectAll() {
   const s = currentSlide();
-  if (s) select(s.elements.filter((e) => !e.locked).map((e) => e.id));
+  if (s) select(activeContainer(s.elements).filter((e) => !e.locked).map((e) => e.id));
 }
 
+/** Move selected objects by a slide-space delta (correct inside rotated/flipped groups). */
 export function nudge(dx: number, dy: number) {
   const ids = selectedElements().filter((e) => !e.locked).map((e) => e.id);
-  updateElements(ids, (e) => { e.x += dx; e.y += dy; }, { key: 'nudge' });
+  if (!ids.length) return;
+  const { slideId } = S();
+  update((d) => {
+    const s = findSlide(d, slideId);
+    if (!s) return;
+    const els = s.elements as SlideElement[];
+    for (const id of ids) {
+      const b = worldBox(els, id);
+      if (b) setWorldBox(els, id, { ...b, x: b.x + dx, y: b.y + dy });
+    }
+  }, { key: 'nudge' });
+}
+
+/** Edit geometry in slide coordinates (works for objects nested in groups). */
+export function setWorldGeometry(ids: string[], fn: (b: { x: number; y: number; w: number; h: number; rot: number }) => { x: number; y: number; w: number; h: number; rot: number }, key?: string, extra?: (e: Draft<SlideElement>) => void) {
+  const { slideId } = S();
+  update((d) => {
+    const s = findSlide(d, slideId);
+    if (!s) return;
+    const els = s.elements as SlideElement[];
+    for (const id of ids) {
+      const b = worldBox(els, id);
+      if (!b) continue;
+      setWorldBox(els, id, fn(b));
+      if (extra) { const el = findDeep(els, id); if (el) extra(el as Draft<SlideElement>); }
+    }
+  }, { key });
 }
 
 export function setLocked(v: boolean) {
@@ -243,10 +296,11 @@ export function arrange(op: 'front' | 'back' | 'forward' | 'backward') {
   if (!selection.length) return;
   const sel = new Set(selection);
   update((d) => {
-    const s = findSlide(d, slideId)!;
-    const els = s.elements;
-    if (op === 'front') s.elements = [...els.filter((e) => !sel.has(e.id)), ...els.filter((e) => sel.has(e.id))];
-    else if (op === 'back') s.elements = [...els.filter((e) => sel.has(e.id)), ...els.filter((e) => !sel.has(e.id))];
+    const s = findSlide(d, slideId);
+    if (!s) return;
+    const els = container(s);
+    if (op === 'front') replaceAll(els, [...els.filter((e) => !sel.has(e.id)), ...els.filter((e) => sel.has(e.id))]);
+    else if (op === 'back') replaceAll(els, [...els.filter((e) => sel.has(e.id)), ...els.filter((e) => !sel.has(e.id))]);
     else if (op === 'forward') {
       for (let i = els.length - 2; i >= 0; i--) if (sel.has(els[i].id) && !sel.has(els[i + 1].id)) [els[i], els[i + 1]] = [els[i + 1], els[i]];
     } else {
@@ -263,7 +317,15 @@ export function align(op: AlignOp, toSlide?: boolean) {
   const els = selectedElements().filter((e) => !e.locked);
   if (!els.length) return;
   const d = deck();
-  const ref = els.length === 1 || toSlide ? { x: 0, y: 0, w: d.width, h: d.height } : unionBox(els)!;
+  const { groupPath } = S();
+  // Coordinates are container-local; a single object aligns to the slide (or to its group when editing one).
+  let frame = { x: 0, y: 0, w: d.width, h: d.height };
+  if (groupPath.length) {
+    const sl = currentSlide()!;
+    const g = findDeep(sl.elements, groupPath[groupPath.length - 1]);
+    if (g?.type === 'group') frame = { x: 0, y: 0, w: g.cw || g.w, h: g.ch || g.h };
+  }
+  const ref = els.length === 1 || toSlide ? frame : unionBox(els)!;
   updateElements(els.map((e) => e.id), (e) => {
     const b = aabb(e);
     const dx = e.x - b.x, dy = e.y - b.y;
@@ -315,14 +377,15 @@ export function group() {
   };
   const ids = new Set(els.map((e) => e.id));
   update((d) => {
-    const s = findSlide(d, slideId)!;
-    const idx = Math.max(...s.elements.map((e, i) => (ids.has(e.id) ? i : -1)));
-    const rest = s.elements.filter((e) => !ids.has(e.id));
-    const insertAt = idx - (s.elements.length - rest.length) + 1;
+    const s = findSlide(d, slideId);
+    if (!s) return;
+    const c = container(s);
+    const idx = Math.max(...c.map((e, i) => (ids.has(e.id) ? i : -1)));
+    const rest = c.filter((e) => !ids.has(e.id));
+    const insertAt = idx - (c.length - rest.length) + 1;
     rest.splice(insertAt, 0, g as Draft<GroupElement>);
-    s.elements = rest;
-    // Builds on children move to the group
-    s.animations = s.animations.filter((a) => !ids.has(a.elementId));
+    replaceAll(c, rest);
+    // builds on the grouped objects keep working (they can target objects inside groups)
   });
   select([g.id]);
 }
@@ -333,22 +396,22 @@ export function ungroup() {
   if (!groups.length) return;
   const newSel: string[] = [];
   update((d) => {
-    const s = findSlide(d, slideId)!;
+    const s = findSlide(d, slideId);
+    if (!s) return;
+    const c = container(s);
     for (const g of groups) {
-      const i = s.elements.findIndex((e) => e.id === g.id);
-      const sx = g.w / (g.cw || g.w), sy = g.h / (g.ch || g.h);
-      const c = { x: g.x + g.w / 2, y: g.y + g.h / 2 };
+      const i = c.findIndex((e) => e.id === g.id);
+      if (i < 0) continue;
       const kids = g.children.map((k) => {
-        const kw = k.w * sx, kh = k.h * sy;
-        let kx = g.x + k.x * sx, ky = g.y + k.y * sy;
-        if (g.rot) {
-          const kc = rotatePt({ x: kx + kw / 2, y: ky + kh / 2 }, c, g.rot);
-          kx = kc.x - kw / 2; ky = kc.y - kh / 2;
-        }
+        // exact inverse of the group's transform: scale, flip, rotation
+        const b = toParent({ x: k.x, y: k.y, w: k.w, h: k.h, rot: k.rot || 0 }, g);
         newSel.push(k.id);
-        return { ...k, x: kx, y: ky, w: kw, h: kh, rot: ((k.rot + g.rot) % 360 + 360) % 360, opacity: k.opacity * g.opacity };
+        return {
+          ...k, x: b.x, y: b.y, w: b.w, h: b.h, rot: ((b.rot % 360) + 360) % 360, opacity: k.opacity * g.opacity,
+          flipH: !!k.flipH !== !!g.flipH, flipV: !!k.flipV !== !!g.flipV,
+        };
       });
-      s.elements.splice(i, 1, ...(kids as Draft<SlideElement>[]));
+      c.splice(i, 1, ...(kids as Draft<SlideElement>[]));
       s.animations = s.animations.filter((a) => a.elementId !== g.id);
     }
   });
@@ -388,8 +451,10 @@ export function copySelectionTo(dt: DataTransfer | null): boolean {
   const id = uid();
   if (els.length) {
     const slide = currentSlide()!;
-    const ids = new Set(els.map((e) => e.id));
-    storeClip({ kind: 'elements', elements: els, assets: assetsFor(els, d), animations: slide.animations.filter((a) => ids.has(a.elementId)), srcSlide: slide.id, id });
+    const ids = collectIds(els);
+    // objects copied from inside a group carry their on-slide geometry
+    const flat = s.groupPath.length ? els.map((e) => worldify(slide.elements, e)) : els;
+    storeClip({ kind: 'elements', elements: flat, assets: assetsFor(els, d), animations: slide.animations.filter((a) => ids.has(a.elementId)), srcSlide: slide.id, id });
     const text = els.map((e) => (e.type === 'text' || e.type === 'shape') && e.text ? (e.text.html.replace(/<\/(p|li)>/g, '\n').replace(/<[^>]+>/g, '')) : '').filter(Boolean).join('\n');
     dt?.setData('text/plain', text || ' ');
     dt?.setData('text/html', `<span data-pp-clip="${id}">${escapeHtml(text)}</span>`);

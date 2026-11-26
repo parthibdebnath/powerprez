@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Eye, EyeOff, Lock, LockOpen, Type, Square, Image, Minus, Table, ChartColumn, Film, Group } from 'lucide-react';
 import type { SlideElement } from '../model/types';
-import { useEditor, updateElements, select } from '../store/editor';
+import { useEditor, updateElements, select, activeContainer, enterGroup, exitGroup } from '../store/editor';
 import { Section } from '../ui/controls';
 import { htmlToText } from '../model/util';
 import { SHAPES } from '../model/shapes';
@@ -24,11 +24,14 @@ export function labelOf(e: SlideElement): string {
 export function ObjectsList() {
   const slide = useEditor((s) => s.deck?.slides.find((x) => x.id === s.slideId));
   const selection = useEditor((s) => s.selection);
+  const groupPath = useEditor((s) => s.groupPath);
   const [editing, setEditing] = useState<string | null>(null);
   if (!slide || !slide.elements.length) return null;
-  const els = [...slide.elements].reverse();
+  const list = activeContainer(slide.elements, groupPath);
+  const els = [...list].reverse();
   return (
-    <Section title="Objects on Slide" defaultOpen={slide.elements.length < 30}>
+    <Section title={groupPath.length ? 'Objects in Group' : 'Objects on Slide'} defaultOpen={list.length < 30}
+      right={groupPath.length ? <button className="btn" onClick={(e) => { e.stopPropagation(); exitGroup(); }}>Exit Group</button> : null}>
       <div className="obj-list">
         {els.map((e) => (
           <div key={e.id} className={'obj-row' + (selection.includes(e.id) ? ' on' : '') + (e.hidden ? ' dim' : '')}
@@ -36,7 +39,7 @@ export function ObjectsList() {
               if (ev.shiftKey || ev.metaKey || ev.ctrlKey) select(selection.includes(e.id) ? selection.filter((x) => x !== e.id) : [...selection, e.id]);
               else select([e.id]);
             }}
-            onDoubleClick={() => setEditing(e.id)}>
+            onDoubleClick={() => (e.type === 'group' ? (enterGroup(e.id), undefined) : setEditing(e.id))}>
             <span className="obj-icon">{ICON[e.type]}</span>
             {editing === e.id ? (
               <input className="field obj-name-input" autoFocus defaultValue={e.name}

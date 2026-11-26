@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import type { ImageElement } from '../model/types';
-import { useEditor, beginGesture, endGesture, updateElements } from '../store/editor';
+import type { ImageElement, SlideElement } from '../model/types';
+import { useEditor, beginGesture, endGesture, updateElements, update } from '../store/editor';
+import { setWorldBox, findDeep } from '../model/groupGeom';
 import { useAssetUrl } from '../render/useAsset';
 import { imageFilterCss } from '../render/ElementView';
 import { HANDLES, HANDLE_DIR, resizeBox, type Handle } from './geometry';
@@ -49,7 +50,14 @@ export function CropOverlay({ el, scale: s, toSlide }: { el: ImageElement; scale
       const crop = { ...O.crop };
       if (hx < 0) crop.l = O.crop.l + (O.w - w) / fw; if (hx > 0) crop.r = O.crop.r + (O.w - w) / fw;
       if (hy < 0) crop.t = O.crop.t + (O.h - hh) / fh; if (hy > 0) crop.b = O.crop.b + (O.h - hh) / fh;
-      updateElements([O.id], (x) => { if (x.type === 'image') { x.x = fixed.x; x.y = fixed.y; x.w = fixed.w; x.h = fixed.h; x.crop = { l: Math.max(0, crop.l), r: Math.max(0, crop.r), t: Math.max(0, crop.t), b: Math.max(0, crop.b) }; } });
+      const sid = useEditor.getState().slideId;
+      update((d) => {
+        const sl = d.slides.find((s) => s.id === sid);
+        if (!sl) return;
+        setWorldBox(sl.elements as SlideElement[], O.id, { x: fixed.x, y: fixed.y, w: fixed.w, h: fixed.h, rot: O.rot }); // works inside groups too
+        const x = findDeep(sl.elements as SlideElement[], O.id);
+        if (x?.type === 'image') x.crop = { l: Math.max(0, crop.l), r: Math.max(0, crop.r), t: Math.max(0, crop.t), b: Math.max(0, crop.b) };
+      });
     }
   };
   const up = () => { if (op.current) { op.current = null; endGesture(); } };

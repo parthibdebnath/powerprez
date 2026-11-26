@@ -7,6 +7,7 @@ import { updateElements, useEditor, findSlide, update } from '../store/editor';
 import { sanitizeHtml } from '../render/sanitize';
 import { htmlToText } from '../model/util';
 import { promptDialog } from '../ui/Dialog';
+import { findDeep } from '../model/groupGeom';
 
 // ---------------- Active editor bridge (for the inspector / toolbar) ----------------
 
@@ -182,8 +183,9 @@ export function TextEditor({ el, body, theme }: Props) {
       const empty = !htmlToText(html).trim();
       const st = useEditor.getState();
       const slide = st.deck && findSlide(st.deck, st.slideId);
-      const cur = slide?.elements.find((e) => e.id === id);
-      if (cur?.type === 'text' && empty && !cur.placeholder) {
+      const cur = slide ? findDeep(slide.elements, id) : undefined;
+      const topLevel = !!slide?.elements.some((e) => e.id === id);
+      if (cur?.type === 'text' && empty && !cur.placeholder && topLevel) {
         update((d) => {
           const s = findSlide(d, st.slideId);
           if (s) { s.elements = s.elements.filter((e) => e.id !== id); s.animations = s.animations.filter((a) => a.elementId !== id); }

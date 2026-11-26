@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { produce, type Draft, setAutoFreeze } from 'immer';
-import type { Deck, Slide, SlideElement, ID } from '../model/types';
+import type { Deck, Slide, SlideElement, GroupElement, ID } from '../model/types';
+import { collectIds, findDeep, fitGroup, pathTo } from '../model/groupGeom';
 
 setAutoFreeze(false); // faster; we never mutate outside produce
 
@@ -39,6 +40,8 @@ export interface EditorState {
   /** Bump to make the canvas replay a preview of the selected slide's transition/builds. */
   previewToken: number;
   toast: { msg: string; id: number } | null;
+  /** Groups the user has entered to edit their contents (outermost first). */
+  groupPath: ID[];
 }
 
 const HISTORY_LIMIT = 150;
@@ -63,6 +66,7 @@ export const useEditor = create<EditorState>(() => ({
   cropId: null,
   previewToken: 0,
   toast: null,
+  groupPath: [],
 }));
 
 const get = useEditor.getState;
@@ -102,8 +106,19 @@ function reconcile(next: Deck) {
     patch.slideId = slide?.id ?? '';
     patch.slideSelection = slide ? [slide.id] : [];
   }
+  if (slide && s.groupPath.length) {
+    // every entered group must still exist and be nested in the previous one
+    const path: ID[] = [];
+    let els: SlideElement[] = slide.elements;
+    for (const gid of s.groupPath) {
+      const g = els.find((e) => e.id === gid);
+      if (!g || g.type !== 'group') break;
+      path.push(gid); els = g.children;
+    }
+    if (path.length !== s.groupPath.length) patch.groupPath = path;
+  }
   if (slide && (s.selection.length || s.editingId || s.cropId || s.selectedAnimId)) {
-    const ids = new Set(slide.elements.map((e) => e.id));
+    const ids = collectIds(slide.elements);
     const sel = s.selection.filter((id) => ids.has(id));
     if (sel.length !== s.selection.length) patch.selection = sel;
     if (s.editingId && !ids.has(s.editingId.split(':')[0])) patch.editingId = null;
@@ -118,7 +133,26 @@ function reconcile(next: Deck) {
 export function update(recipe: (d: Draft<Deck>) => void, opts: { key?: string; history?: boolean } = {}) {
   const s = get();
   if (!s.deck) return;
-  const next = produce(s.deck, recipe);
+  const path = s.groupPath, sid = s.slideId;
+  const next = produce(s.deck, (d) => {
+    recipe(d);
+    // While editing inside groups, keep each entered group's bounds fitted to its contents.
+    if (path.length) {
+      const slide = d.slides.find((x) => x.id === sid);
+      if (!slide) return;
+      const chain: GroupElement[] = [];
+      let els = slide.elements as SlideElement[];
+      for (const gid of path) {
+        const g = els.find((e) => e.id === gid);
+        if (!g || g.type !== 'group') break;
+        chain.push(g); els = g.children;
+      }
+      for (let i = chain.length - 1; i >= 0; i--) {
+        if (!chain[i].children.length) continue;
+        fitGroup(chain[i]);
+      }
+    }
+  });
   if (next === s.deck) return;
   next.updatedAt = Date.now();
   const fix = reconcile(next);
@@ -169,7 +203,7 @@ export function redo() {
 export function loadDeck(deck: Deck, docId: string) {
   set({
     deck, docId, slideId: deck.slides[0]?.id ?? '', selection: [], slideSelection: [], editingId: null,
-    past: [], future: [], saveState: 'saved', selectedAnimId: null, cropId: null,
+    past: [], future: [], saveState: 'saved', selectedAnimId: null, cropId: null, groupPath: [],
   });
 }
 
@@ -198,11 +232,34 @@ export function findEl<T extends SlideElement | Draft<SlideElement>>(els: T[], i
   return undefined;
 }
 
+/** Selected elements (searching inside groups), in selection order. */
 export function selectedElements(s: EditorState = get()): SlideElement[] {
   const slide = currentSlide(s);
-  if (!slide) return [];
-  const set = new Set(s.selection);
-  return slide.elements.filter((e) => set.has(e.id));
+  if (!slide || !s.selection.length) return [];
+  return s.selection.map((id) => findDeep(slide.elements, id)).filter(Boolean) as SlideElement[];
+}
+
+/** The element list currently being edited: the entered group's children, or the slide. */
+export function activeContainer<T extends SlideElement[] | Draft<SlideElement>[]>(slideEls: T, path: ID[] = get().groupPath): T {
+  let els = slideEls as SlideElement[];
+  for (const gid of path) {
+    const g = els.find((e) => e.id === gid);
+    if (!g || g.type !== 'group') break;
+    els = g.children;
+  }
+  return els as T;
+}
+
+export function enterGroup(id: ID) {
+  set((s) => ({ groupPath: [...s.groupPath, id], selection: [], editingId: null, cropId: null }));
+}
+
+/** Leave the innermost entered group, selecting it. */
+export function exitGroup() {
+  const s = get();
+  if (!s.groupPath.length) return;
+  const gid = s.groupPath[s.groupPath.length - 1];
+  set({ groupPath: s.groupPath.slice(0, -1), selection: [gid], editingId: null, cropId: null });
 }
 
 /** Update the given elements on the current slide. */
@@ -230,14 +287,25 @@ export function updateSlide(fn: (s: Draft<Slide>) => void, opts?: { key?: string
   }, opts);
 }
 
+/** Select objects; editing depth follows the selection (entering/leaving groups as needed). */
 export function select(ids: ID[]) {
-  set({ selection: ids, editingId: null, cropId: null });
+  const s = get();
+  let groupPath = s.groupPath;
+  const slide = currentSlide(s);
+  if (slide && ids.length) {
+    const chain = pathTo(slide.elements, ids[0]);
+    if (chain) {
+      const next = chain.map((g) => g.id);
+      if (next.length !== groupPath.length || next.some((x, i) => x !== groupPath[i])) groupPath = next;
+    }
+  }
+  set({ selection: ids, editingId: null, cropId: null, groupPath });
 }
 
 export function setSlide(id: ID) {
   const s = get();
   if (s.slideId === id) return;
-  set({ slideId: id, selection: [], editingId: null, slideSelection: [id], selectedAnimId: null, cropId: null });
+  set({ slideId: id, selection: [], editingId: null, slideSelection: [id], selectedAnimId: null, cropId: null, groupPath: [] });
 }
 
 let toastId = 0;

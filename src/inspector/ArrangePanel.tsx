@@ -8,11 +8,15 @@ import { updateElements, useEditor } from '../store/editor';
 import { Section, Row, NumberField, Checkbox, PopUp } from '../ui/controls';
 import * as C from '../editor/commands';
 import { unionBox } from '../model/util';
+import { worldify } from '../model/groupGeom';
 import { ObjectsList } from './ObjectsList';
 
-export function ArrangePanel({ els }: { els: SlideElement[] }) {
+export function ArrangePanel({ els: localEls }: { els: SlideElement[] }) {
   const deck = useEditor((s) => s.deck)!;
-  const [lockAspect, setLockAspect] = useState(els[0]?.type === 'image');
+  const slide = useEditor((s) => s.deck?.slides.find((x) => x.id === s.slideId));
+  const [lockAspect, setLockAspect] = useState(localEls[0]?.type === 'image');
+  // Show and edit geometry in slide coordinates, even for objects inside groups.
+  const els = slide ? localEls.map((x) => worldify(slide.elements, x)) : localEls;
   const e = els[0];
   const multi = els.length > 1;
   const box = multi ? unionBox(els)! : e;
@@ -20,17 +24,15 @@ export function ArrangePanel({ els }: { els: SlideElement[] }) {
 
   const setPos = (k: 'x' | 'y', v: number) => {
     const d = v - box[k];
-    updateElements(all, (x) => { x[k] += d; }, { key: 'pos-' + k });
+    C.setWorldGeometry(all, (b) => ({ ...b, [k]: b[k] + d }), 'pos-' + k);
   };
   const setSize = (k: 'w' | 'h', v: number) => {
-    updateElements([e.id], (x) => {
-      const ar = x.w / Math.max(1, x.h);
-      const cx = x.x + x.w / 2, cy = x.y + x.h / 2;
-      if (k === 'w') { x.w = v; if (lockAspect) x.h = v / ar; } else { x.h = v; if (lockAspect) x.w = v * ar; }
-      // keep center (Keynote keeps top-left; PowerPoint keeps top-left too) → keep top-left
-      void cx; void cy;
-      if (x.type === 'text' && k === 'h' && x.text.autofit === 'resize') x.text.autofit = 'none';
-    }, { key: 'size-' + k });
+    C.setWorldGeometry([e.id], (b) => {
+      const ar = b.w / Math.max(1, b.h);
+      const n = { ...b };
+      if (k === 'w') { n.w = v; if (lockAspect) n.h = v / ar; } else { n.h = v; if (lockAspect) n.w = v * ar; }
+      return n; // keeps top-left, like PowerPoint and Keynote
+    }, 'size-' + k, (x) => { if (x.type === 'text' && k === 'h' && x.text.autofit === 'resize') x.text.autofit = 'none'; });
   };
 
   return (
@@ -68,7 +70,7 @@ export function ArrangePanel({ els }: { els: SlideElement[] }) {
         </Row>
         <Row label="Rotate">
           <NumberField value={Math.round(e.rot * 10) / 10} min={-360} max={360} precision={1} unit="°" width={78}
-            onChange={(v) => updateElements(all, (x) => { x.rot = ((v % 360) + 360) % 360; }, { key: 'rot' })} />
+            onChange={(v) => C.setWorldGeometry(all, (b) => ({ ...b, rot: ((v % 360) + 360) % 360 }), 'rot')} />
           <button className="btn icon" title="Flip Horizontally" onClick={() => C.flip('h')}><FlipHorizontal2 size={14} /></button>
           <button className="btn icon" title="Flip Vertically" onClick={() => C.flip('v')}><FlipVertical2 size={14} /></button>
         </Row>

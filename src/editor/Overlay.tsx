@@ -12,6 +12,8 @@ interface Props {
   guides: Guide[];
   marquee: Box | null;
   grid?: number;
+  /** Outline of the group being edited (slide space). */
+  groupBox?: { x: number; y: number; w: number; h: number; rot: number } | null;
   onHandle: (kind: 'resize' | 'rotate' | 'line1' | 'line2' | 'adj', e: React.PointerEvent, h?: Handle) => void;
 }
 
@@ -39,15 +41,16 @@ function Handles({ w, h, rot, onHandle, small }: { w: number; h: number; rot: nu
   );
 }
 
-export const Overlay = memo(function Overlay({ selected, editing, scale: s, guides, marquee, onHandle, grid }: Props) {
+export const Overlay = memo(function Overlay({ selected, editing, scale: s, guides, marquee, onHandle, grid, groupBox }: Props) {
   const single = selected.length === 1 ? selected[0] : null;
   const multiBox = selected.length > 1 ? unionBox(selected) : null;
   return (
     <div className="overlay">
       {grid ? <div className="grid-overlay" style={{ backgroundSize: `${grid * s}px ${grid * s}px` }} /> : null}
+      {groupBox && <div className="group-edit-box" style={{ left: groupBox.x * s, top: groupBox.y * s, width: groupBox.w * s, height: groupBox.h * s, transform: groupBox.rot ? `rotate(${groupBox.rot}deg)` : undefined }}><span>Editing group · Esc to exit</span></div>}
       {/* outlines */}
       {selected.map((el) => {
-        if (el.type === 'line') return null;
+        if (el.type === 'line' && !el.rot) return null;
         return (
           <div key={el.id} className={'sel-box' + (editing ? ' editing' : '') + (selected.length > 1 ? ' thin' : '')}
             style={{ left: el.x * s, top: el.y * s, width: el.w * s, height: el.h * s, transform: el.rot ? `rotate(${el.rot}deg)` : undefined }}>
@@ -64,7 +67,7 @@ export const Overlay = memo(function Overlay({ selected, editing, scale: s, guid
         );
       })}
       {/* line endpoints */}
-      {single?.type === 'line' && (() => {
+      {single?.type === 'line' && !single.rot && (() => {
         const L = single;
         const a = { x: (L.x + L.x1 * L.w) * s, y: (L.y + L.y1 * L.h) * s };
         const b = { x: (L.x + L.x2 * L.w) * s, y: (L.y + L.y2 * L.h) * s };

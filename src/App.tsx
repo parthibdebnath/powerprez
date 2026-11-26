@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Route } from './router';
 import { navigate } from './router';
 import type { Deck } from './model/types';
 import { loadDoc } from './io/db';
 import { loadDeck, closeDeck, useEditor } from './store/editor';
-import { Editor } from './editor/Editor';
-import { Home } from './home/Home';
 import { MenuHost } from './ui/Menu';
 import { AlertHost } from './ui/Dialog';
 import { Player, type PlayerControl } from './present/Player';
 import { channelName, warmUp, type ChannelMsg } from './present/Slideshow';
 import { migrateDeck } from './model/migrate';
-import { PublicViewer, loadPublic } from './home/PublicViewer';
+import { loadPublic } from './home/loadPublic';
+
+// Split by route: a shared link only downloads the renderer + player, never the editor.
+const Editor = lazy(() => import('./editor/Editor').then((m) => ({ default: m.Editor })));
+const Home = lazy(() => import('./home/Home').then((m) => ({ default: m.Home })));
+const PublicViewer = lazy(() => import('./home/PublicViewer').then((m) => ({ default: m.PublicViewer })));
+const Spin = () => <div className="center-fill"><div className="spinner" /></div>;
 import './styles/ui.css';
 import './styles/app.css';
 
@@ -40,7 +44,7 @@ function EditorRoute({ id }: { id: string }) {
       <button className="btn large primary" onClick={() => navigate('/')}>Show All Presentations</button>
     </div>
   );
-  return <Editor />;
+  return <Suspense fallback={<Spin />}><Editor /></Suspense>;
 }
 
 /** Audience window for presenter view (driven over BroadcastChannel). */
@@ -83,12 +87,12 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
 export default function App({ route }: { route: Route }) {
   return (
     <>
-      {route.name === 'home' && <Home />}
+      {route.name === 'home' && <Suspense fallback={<Spin />}><Home /></Suspense>}
       {route.name === 'edit' && <EditorRoute key={route.id} id={route.id} />}
       {route.name === 'play' && <AudienceRoute id={route.id} slide={route.slide} />}
       {route.name === 'public' && (new URLSearchParams(location.search).get('audience')
         ? <AudienceRoute id={route.id} slide={Number(new URLSearchParams(location.search).get('slide') || 0)} publicId />
-        : <PublicViewer id={route.id} />)}
+        : <Suspense fallback={<Spin />}><PublicViewer id={route.id} /></Suspense>)}
       <MenuHost />
       <AlertHost />
       <Toast />

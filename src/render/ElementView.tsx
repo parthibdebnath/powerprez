@@ -1,4 +1,4 @@
-import { memo, useId, type CSSProperties, type ReactNode } from 'react';
+import { createContext, memo, useContext, useId, type CSSProperties, type ReactNode } from 'react';
 import type {
   SlideElement, Theme, ShapeElement, TextElement, ImageElement, LineElement, TableElement, MediaElement, GroupElement, Fill, ArrowHead,
 } from '../model/types';
@@ -10,6 +10,11 @@ import { ChartView } from './ChartView';
 import { useAssetUrl } from './useAsset';
 
 export type RenderMode = 'edit' | 'thumb' | 'present';
+
+/** Element ids hidden by pending builds — reaches children inside groups too. */
+export const HiddenCtx = createContext<Set<string> | null>(null);
+/** Element whose text is being edited in an overlay (its own text is hidden). */
+export const EditingTextCtx = createContext<string | null>(null);
 
 export interface ElementViewProps {
   el: SlideElement;
@@ -295,13 +300,15 @@ const GroupView = memo(function GroupView({ el, theme, mode }: { el: GroupElemen
 
 // ---------------- Dispatcher ----------------
 
-export function ElementContent({ el, theme, mode, hideText }: ElementViewProps): ReactNode {
+export function ElementContent({ el, theme, mode, hideText: hideProp }: ElementViewProps): ReactNode {
+  const editing = useContext(EditingTextCtx);
+  const hideText = hideProp || editing === el.id;
   switch (el.type) {
     case 'shape': return <ShapeView el={el} theme={theme} hideText={hideText} />;
     case 'text': return <TextBoxView el={el} theme={theme} hideText={hideText} />;
     case 'image': return <ImageView el={el} theme={theme} mode={mode} />;
     case 'line': return <LineView el={el} theme={theme} />;
-    case 'table': return <TableView el={el} theme={theme} />;
+    case 'table': return <TableView el={el} theme={theme} hideCell={editing && editing.startsWith(el.id + ':') ? editing.slice(el.id.length + 1) : null} />;
     case 'chart': return <ChartView el={el} theme={theme} />;
     case 'media': return <MediaView el={el} mode={mode} />;
     case 'group': return <GroupView el={el} theme={theme} mode={mode} />;
@@ -310,9 +317,11 @@ export function ElementContent({ el, theme, mode, hideText }: ElementViewProps):
 
 export const ElementView = memo(function ElementView(p: ElementViewProps & { hidden?: boolean; style?: CSSProperties }) {
   const { el } = p;
+  const hiddenSet = useContext(HiddenCtx);
   if (el.hidden && p.mode !== 'edit') return null;
+  const hidden = p.hidden || !!hiddenSet?.has(el.id);
   return (
-    <div className="el" data-el={el.id} style={{ ...elementBoxStyle(el), ...(p.hidden ? { visibility: 'hidden' } : null), ...p.style }}>
+    <div className="el" data-el={el.id} style={{ ...elementBoxStyle(el), ...(hidden ? { visibility: 'hidden' } : null), ...p.style }}>
       <ElementContent {...p} />
     </div>
   );

@@ -1,6 +1,6 @@
 import { memo, type CSSProperties, type ReactNode } from 'react';
 import type { Slide, Theme, SlideElement, Fill } from '../model/types';
-import { ElementView, type RenderMode } from './ElementView';
+import { ElementView, HiddenCtx, type RenderMode } from './ElementView';
 import { fillCss } from './fill';
 import { useAssetsVersion } from './useAsset';
 import { resolveColor } from '../model/util';
@@ -41,11 +41,13 @@ export const SlideView = memo(function SlideView({ slide, theme, width, height, 
   return (
     <div className={'slide ' + (className || '')} style={{ position: 'absolute', left: 0, top: 0, width, height, overflow: 'hidden', ...themeVars(theme), ...style }}>
       <SlideBackground fill={slideBackground(slide, theme)} theme={theme} />
-      {slide.elements.map((el) => {
-        const o = renderOverride?.(el);
-        if (o !== undefined) return o;
-        return <ElementView key={el.id} el={el} theme={theme} mode={mode} hidden={hiddenIds?.has(el.id)} />;
-      })}
+      <HiddenCtx.Provider value={hiddenIds ?? null}>
+        {slide.elements.map((el) => {
+          const o = renderOverride?.(el);
+          if (o !== undefined) return o;
+          return <ElementView key={el.id} el={el} theme={theme} mode={mode} hidden={hiddenIds?.has(el.id)} />;
+        })}
+      </HiddenCtx.Provider>
       {slideNumber != null && (
         <div style={{ position: 'absolute', right: 48, bottom: 32, fontSize: 24, color: resolveColor('@text2', theme), fontFamily: 'Inter Variable, system-ui', fontVariantNumeric: 'tabular-nums' }}>{slideNumber}</div>
       )}

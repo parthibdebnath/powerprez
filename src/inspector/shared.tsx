@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ArrowLeftRight, ImagePlus } from 'lucide-react';
 import type { Fill, Stroke, Shadow, Theme, SlideElement, DashStyle } from '../model/types';
 import { useEditor } from '../store/editor';
+import { findDeep } from '../model/groupGeom';
 import { ColorWell } from '../ui/ColorPicker';
 import { NumberField, PopUp, Row, Checkbox, Slider } from '../ui/controls';
 import { pickFiles, importImage } from '../io/images';
@@ -14,8 +15,7 @@ export function useSelected(): SlideElement[] {
   const selection = useEditor((s) => s.selection);
   return useMemo(() => {
     if (!slide) return [];
-    const set = new Set(selection);
-    return slide.elements.filter((e) => set.has(e.id));
+    return selection.map((id) => findDeep(slide.elements, id)).filter(Boolean) as SlideElement[];
   }, [slide, selection]);
 }
 

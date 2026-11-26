@@ -1,5 +1,5 @@
 import type { MenuItem } from '../ui/Menu';
-import { useEditor, undo, redo, selectedElements, currentSlide, select } from '../store/editor';
+import { useEditor, undo, redo, selectedElements, currentSlide, select, enterGroup, exitGroup } from '../store/editor';
 import { useUI, setAppearance, setGrid } from '../store/ui';
 import * as C from './commands';
 import * as A from './actions';
@@ -270,6 +270,8 @@ export function elementMenu(): MenuItem[] {
     e?.type === 'text' || (e?.type === 'shape') ? { label: 'Edit Text', action: () => useEditor.setState({ editingId: e.id }) } : null,
     e?.type === 'image' ? { label: 'Crop Image', action: () => useEditor.setState({ cropId: e.id }) } : null,
     e?.type === 'table' ? { label: 'Edit Table', action: () => useEditor.setState({ editingId: `${e.id}:0:0` }) } : null,
+    e?.type === 'group' && n === 1 ? { label: 'Edit Objects in Group', shortcut: 'Enter', action: () => { enterGroup(e.id); select([e.children[e.children.length - 1].id]); } } : null,
+    S().groupPath.length ? { label: 'Exit Group', shortcut: 'Escape', action: exitGroup } : null,
     { label: 'Name Object…', disabled: n !== 1, action: renameObject },
     { label: 'Add Animation', submenu: [
       { label: 'Fade In', action: () => C.addAnimation('entrance', 'fade') },

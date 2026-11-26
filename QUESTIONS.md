@@ -15,8 +15,7 @@ Answer any time. I made a default choice for each one so work could continue, an
    - Then add a Blob store under Storage → Create → Blob, which sets `BLOB_READ_WRITE_TOKEN`, and redeploy.
    - Or tell me once the connector works and I'll deploy it.
 
-4. **Editing inside groups.** Should double-clicking a group let you edit one object inside it, as PowerPoint does?
-   *Default for now:* you have to ungroup to edit an object inside a group.
+4. ~~**Editing inside groups.**~~ Done: double-click a group to edit what's inside it.
 
 5. **Exporting slide images (PNG).** Is this needed, for example for thumbnails or social posts?
    *Default for now:* PDF export only.

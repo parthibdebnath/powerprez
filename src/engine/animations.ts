@@ -1,5 +1,6 @@
 import type { Animation, Slide, SlideElement, Direction } from '../model/types';
 import { CSS_EASINGS } from './easing';
+import { collectIds, findDeep } from '../model/groupGeom';
 
 // Builds use the independent CSS transform properties (translate / scale / rotate)
 // so they compose in slide space on top of an element's own rotation/flip
@@ -133,7 +134,7 @@ export interface Step {
 }
 
 export function buildSteps(slide: Slide): Step[] {
-  const ids = new Set(slide.elements.map((e) => e.id));
+  const ids = collectIds(slide.elements); // builds may target objects inside groups
   const anims = slide.animations.filter((a) => ids.has(a.elementId));
   const steps: Step[] = [];
   let cur: Step | null = null;
@@ -174,7 +175,7 @@ export function stateAfter(slide: Slide, steps: Step[], done: number): BuildStat
       else if (anim.kind === 'exit') hidden.add(anim.elementId);
       else {
         const p = persist.get(anim.elementId) || { ...NO_PERSIST };
-        const el = slide.elements.find((e) => e.id === anim.elementId);
+        const el = findDeep(slide.elements, anim.elementId);
         if (el) {
           const spec = effectKeyframes(anim, el, 0, 0, p);
           if (spec.persist) persist.set(anim.elementId, { ...p, ...spec.persist });

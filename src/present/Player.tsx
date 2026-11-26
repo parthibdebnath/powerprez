@@ -4,6 +4,7 @@ import { SlideView } from '../render/SlideView';
 import { MorphStage } from '../engine/MorphStage';
 import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type Step, type Persist } from '../engine/animations';
 import { transitionSpec } from '../engine/transitions';
+import { findDeep } from '../model/groupGeom';
 
 // ============================================================================
 // Slideshow player.
@@ -140,7 +141,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     const anims: Animation[] = [];
     for (const { anim, start } of [...st.items].sort((a, b) => a.start - b.start)) {
       const node = root.querySelector<HTMLElement>(`[data-el="${CSS.escape(anim.elementId)}"]`);
-      const el = slide.elements.find((e) => e.id === anim.elementId);
+      const el = findDeep(slide.elements, anim.elementId);
       if (!node || !el) continue;
       const base = persist.get(el.id) || NO_PERSIST;
       const spec = effectKeyframes(anim, el, W, H, base);
@@ -307,9 +308,11 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     if (!interactive) return;
     const t = e.target as HTMLElement;
     if (t.closest('video, audio, iframe, a, .player-controls')) return;
-    const host = t.closest<HTMLElement>('[data-el]');
+    let host = t.closest<HTMLElement>('[data-el]');
+    // innermost object with a link wins; otherwise its enclosing group's link
+    while (host && slide && !findDeep(slide.elements, host.dataset.el!)?.link) host = host.parentElement?.closest<HTMLElement>('[data-el]') ?? null;
     if (host && slide) {
-      const el = slide.elements.find((x) => x.id === host.dataset.el);
+      const el = findDeep(slide.elements, host.dataset.el!);
       const l = el?.link;
       if (l) {
         if (l.kind === 'url') { window.open(l.url, '_blank', 'noopener'); return; }

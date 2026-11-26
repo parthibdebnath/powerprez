@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, startTransition } from 'react';
 import { useEditor } from '../store/editor';
 import { Segmented } from '../ui/controls';
 import { useSelected } from './shared';
@@ -32,7 +32,8 @@ function FormatPanel() {
   const active: Sub = tabs.some((t) => t.value === sub) ? sub : tabs[0]?.value ?? 'style';
 
   // Jump to the Text tab when entering text editing
-  useEffect(() => { if (editing && hasText && !editing.includes(':')) setSub('text'); }, [editing]); // eslint-disable-line
+  // low priority: the text caret appears first, the panel follows without blocking it
+  useEffect(() => { if (editing && hasText && !editing.includes(':')) startTransition(() => setSub('text')); }, [editing]); // eslint-disable-line
 
   if (!e) return <div className="insp-scroll"><SlidePanel /></div>;
   return (

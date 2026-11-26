@@ -1,20 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Play, Download, MonitorPlay, Maximize } from 'lucide-react';
 import type { Deck } from '../model/types';
-import { fetchPublished } from '../io/publish';
-import { registerRemoteAssets, putAsset } from '../io/db';
-import { sanitizeDeck } from '../render/sanitize';
-import { migrateDeck } from '../model/migrate';
+import { putAsset } from '../io/db';
 import { Slideshow } from '../present/Slideshow';
 import { Player } from '../present/Player';
 import { deckToBlob, downloadBlob } from '../io/file';
 import { toast } from '../store/editor';
 
-export async function loadPublic(id: string): Promise<Deck> {
-  const d = migrateDeck(sanitizeDeck(await fetchPublished(id)));
-  registerRemoteAssets(d.assets);
-  return d;
-}
+import { loadPublic } from './loadPublic';
 
 /** Public, read-only viewer for shared links. Inline player + full-screen play. */
 export function PublicViewer({ id }: { id: string }) {

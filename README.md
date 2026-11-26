@@ -13,7 +13,8 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - 40 shapes, text boxes and lines or arrows.
   - Images: crop, masks, filters and replace.
   - Video and audio files, YouTube and Vimeo links, tables with merged cells, and 8 chart types.
-  - Groups, align and distribute, smart guides, grid, lock and hide, an objects list, format painter and Find & Replace.
+  - Groups, with editing inside groups: double-click to enter, Esc to leave. It works with nested, rotated and flipped groups.
+  - Align and distribute, smart guides, grid, lock and hide, an objects list, format painter and Find & Replace.
   - Undo and redo, and copy/paste between decks and slides.
 - **Slides.** 10 layouts, 12 themes with editable theme colours and fonts, backgrounds (colour, gradient or image), skipped slides and speaker notes.
 - **Motion.** 17 transitions plus Morph. Builds cover 16 entrance, 13 exit and 10 emphasis effects, plus motion paths. They can run on click, with the previous build or after it, with delay, duration, repeat and easing.
@@ -60,7 +61,8 @@ Shared links have the form `https://<your-app>/p/<id>`. Only the browser that fi
 - Morph frames update the DOM directly from a single `requestAnimationFrame` clock. React does no per-frame work, apart from charts and lines.
 - Timing comes from the clock, so a slow machine drops frames rather than slowing the animation down.
 - The next slide is always pre-rendered, and the Morph stage is pre-built while idle, so the click itself does almost nothing.
-- Navigator thumbnails mount only near the viewport, as low-priority React transitions.
+- The navigator is virtualized, so only nearby slides render. Thumbnails mount at most two per frame, as low-priority React transitions.
+- Routes are code-split, so a shared link downloads the player but none of the editor.
 - Autosave writes only the slides that changed.
 - Imported photos are downscaled to a maximum edge of 3200 px.
 - Blur effects are switched off on low-memory devices.
@@ -76,4 +78,4 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `stress-play.mjs` | Morph with 40 objects per slide at 6× CPU throttle |
 | `fuzz.mjs [ops] [seed]` | Thousands of random editor operations, checking document invariants |
 | `fuzz-ui.mjs` / `fuzz-play.mjs` | Random real clicks across the UI, and random slideshow key presses mid-transition |
-| `e2e.mjs`, `qa.mjs`, `media.mjs`, `offline.mjs`, `showcase.mjs` | Scripted user flows with screenshots |
+| `e2e.mjs`, `qa.mjs`, `groups.mjs`, `reorder.mjs`, `media.mjs`, `offline.mjs`, `showcase.mjs` | Scripted user flows with screenshots |

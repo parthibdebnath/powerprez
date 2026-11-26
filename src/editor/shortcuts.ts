@@ -1,7 +1,7 @@
 import { menuBar } from './menus';
 import type { MenuItem } from '../ui/Menu';
 import { isMac } from '../model/util';
-import { useEditor, selectedElements, select, currentSlide } from '../store/editor';
+import { useEditor, selectedElements, select, currentSlide, enterGroup, exitGroup, activeContainer } from '../store/editor';
 import { useUI } from '../store/ui';
 import * as C from './commands';
 import { setPendingCaret } from './TextEditor';
@@ -85,6 +85,7 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
       return true;
     case 'Escape':
       if (st.editingId || st.cropId) useEditor.setState({ editingId: null, cropId: null });
+      else if (st.groupPath.length) exitGroup();
       else select([]);
       return true;
     case 'ArrowLeft': case 'ArrowRight': case 'ArrowUp': case 'ArrowDown': case 'Shift+ArrowLeft': case 'Shift+ArrowRight': case 'Shift+ArrowUp': case 'Shift+ArrowDown': {
@@ -108,7 +109,8 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
       return true;
     }
     case 'Tab': case 'Shift+Tab': {
-      const els = currentSlide()?.elements ?? [];
+      const sl = currentSlide();
+      const els = sl ? activeContainer(sl.elements) : [];
       if (!els.length) return true;
       const cur = sel[0] ? els.findIndex((x) => x.id === sel[0].id) : -1;
       const n = (cur + (e.shiftKey ? -1 : 1) + els.length) % els.length;
@@ -120,6 +122,7 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
       if (sel.length === 1 && el && (el.type === 'text' || el.type === 'shape')) { setPendingCaret(null); useEditor.setState({ editingId: el.id }); return true; }
       if (sel.length === 1 && el?.type === 'table') { useEditor.setState({ editingId: `${el.id}:0:0` }); return true; }
       if (sel.length === 1 && el?.type === 'image') { useEditor.setState({ cropId: el.id }); return true; }
+      if (sel.length === 1 && el?.type === 'group' && !el.locked) { enterGroup(el.id); if (el.children[0]) select([el.children[el.children.length - 1].id]); return true; }
       return false;
     }
   }

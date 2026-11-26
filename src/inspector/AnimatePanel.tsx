@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Play, Trash2, ChevronUp, ChevronDown, Plus } from 'lucide-react';
 import type { Animation, Direction, TransitionType, SlideElement } from '../model/types';
 import { useEditor, select } from '../store/editor';
+import { findDeep } from '../model/groupGeom';
 import { Section, Row, PopUp, NumberField, Segmented, Slider } from '../ui/controls';
 import { TRANSITIONS } from '../engine/transitions';
 import { ENTRANCE_EFFECTS, EXIT_EFFECTS, EMPHASIS_EFFECTS, effectLabel } from '../engine/animations';
@@ -206,7 +207,7 @@ function BuildOrder({ selected }: { selected: string | null }) {
       <div className="build-list">
         {slide.animations.map((a, i) => {
           if (a.trigger === 'click' || i === 0) step += a.trigger === 'click' ? 1 : 0;
-          const el = slide.elements.find((e) => e.id === a.elementId);
+          const el = findDeep(slide.elements, a.elementId);
           return (
             <div key={a.id} className={'build-item' + (selected === a.id ? ' on' : '')} onClick={() => { useEditor.setState({ selectedAnimId: a.id }); if (el) select([el.id]); }}>
               <span className={'build-step ' + a.kind}>{a.trigger === 'click' ? step : a.trigger === 'with' ? '＋' : '→'}</span>

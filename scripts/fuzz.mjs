@@ -68,6 +68,10 @@ const res = await page.evaluate(async (OPS, SEED) => {
     crop: () => { const e = slide().elements.find((x) => x.type === 'image'); if (e) E.useEditor.setState({ selection: [e.id], cropId: e.id }); },
     tableCell: () => { const e = slide().elements.find((x) => x.type === 'table'); if (e) E.useEditor.setState({ selection: [e.id], editingId: `${e.id}:0:0` }); },
     inspector: () => E.useEditor.setState({ inspector: pick(['format', 'animate', 'document', null]) }),
+    enterGroup: () => { const c = E.activeContainer(slide().elements); const g = c.filter((e) => e.type === 'group'); if (g.length) { const x = pick(g); E.enterGroup(x.id); E.select([pick(x.children).id]); } },
+    exitGroup: () => E.exitGroup(),
+    selectChild: () => { const c = E.activeContainer(slide().elements); if (c.length) E.select(c.filter(() => rnd() < 0.5).map((e) => e.id).slice(0, 3)); },
+    worldGeom: () => { const ids = S().selection; if (ids.length) C.setWorldGeometry(ids, (b) => ({ x: b.x + rnd() * 40 - 20, y: b.y + rnd() * 40 - 20, w: Math.max(5, b.w * (0.8 + rnd() * 0.4)), h: Math.max(5, b.h * (0.8 + rnd() * 0.4)), rot: b.rot + rnd() * 30 })); },
     zoom: () => E.useEditor.setState({ zoom: pick(['fit', 0.5, 1, 2]) }),
   };
   const names = Object.keys(ops);
@@ -82,9 +86,15 @@ const res = await page.evaluate(async (OPS, SEED) => {
       const ids = new Set();
       const walk = (els) => { for (const e of els) { if (ids.has(e.id)) throw new Error('duplicate element id on slide'); ids.add(e.id); for (const k of ['x', 'y', 'w', 'h', 'rot', 'opacity']) if (!Number.isFinite(e[k])) throw new Error(`non-finite ${k} on ${e.type}`); if (e.type === 'group') walk(e.children); } };
       walk(s.elements);
-      for (const a of s.animations) if (!s.elements.some((e) => e.id === a.elementId)) throw new Error('dangling animation ' + a.effect);
+      for (const a of s.animations) if (!ids.has(a.elementId)) throw new Error('dangling animation ' + a.effect);
     }
-    for (const id of S().selection) if (!slide().elements.some((e) => e.id === id)) throw new Error('selection points to missing element');
+    const deepIds = new Set(); const walk2 = (els) => els.forEach((e) => { deepIds.add(e.id); if (e.type === 'group') walk2(e.children); }); walk2(slide().elements);
+    for (const id of S().selection) if (!deepIds.has(id)) throw new Error('selection points to missing element');
+    // group invariants: entered path is valid; every group is non-empty & tight-ish
+    let els = slide().elements;
+    for (const gid of S().groupPath) { const g = els.find((e) => e.id === gid); if (!g || g.type !== 'group') throw new Error('invalid groupPath'); els = g.children; }
+    const checkG = (list) => list.forEach((e) => { if (e.type === 'group') { if (!e.children.length) throw new Error('empty group'); checkG(e.children); } });
+    checkG(slide().elements);
     JSON.stringify(d);
   };
   const raf = () => new Promise((r) => requestAnimationFrame(() => r()));

@@ -7,7 +7,7 @@ import {
 } from './interp';
 import { easing as getEasing } from './easing';
 import { shapePath, textInset, EVENODD } from '../model/shapes';
-import { ElementContent, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
+import { ElementContent, HiddenCtx, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
 import { ChartView } from '../render/ChartView';
 import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
@@ -27,6 +27,12 @@ import { useAssetUrl } from '../render/useAsset';
 
 type FrameFn = (e: number, p: number) => void;
 const FrameCtx = createContext<{ add(fn: FrameFn): () => void } | null>(null);
+/** Build-hidden ids of the outgoing / incoming slide (for objects inside groups). */
+const SidesCtx = createContext<{ from: Set<string> | null; to: Set<string> | null }>({ from: null, to: null });
+function Side({ side, children }: { side: 'from' | 'to'; children: ReactNode }) {
+  const s = useContext(SidesCtx);
+  return <HiddenCtx.Provider value={s[side]}>{children}</HiddenCtx.Provider>;
+}
 
 function useFrame(fn: FrameFn) {
   const ctx = useContext(FrameCtx)!;
@@ -256,7 +262,7 @@ const FadeItem = memo(function FadeItem({ el, dir, theme, hideText }: { el: Slid
   });
   return (
     <div ref={ref} className="mo-item" style={{ transform: boxTransform(boxOf(el)), width: el.w, height: el.h }}>
-      <ElementContent el={el} theme={theme} mode="thumb" hideText={hideText} />
+      <Side side={dir === 'out' ? 'from' : 'to'}><ElementContent el={el} theme={theme} mode="thumb" hideText={hideText} /></Side>
       {hideText && <MarkerLayer el={el} theme={theme} />}
     </div>
   );
@@ -449,8 +455,8 @@ function GenericLayers({ a, b, theme, frameRef, single }: { a: SlideElement; b: 
   const strip = (e: SlideElement) => ({ ...e, rot: 0, flipH: false, flipV: false, opacity: 1 } as SlideElement);
   return (
     <>
-      <div ref={lA} className="mo-layer" style={{ width: a.w, height: a.h, transformOrigin: '0 0' }}><ElementContent el={strip(a)} theme={theme} mode="thumb" /></div>
-      {!single && <div ref={lB} className="mo-layer" style={{ width: b.w, height: b.h, transformOrigin: '0 0' }}><ElementContent el={strip(b)} theme={theme} mode="thumb" /></div>}
+      <div ref={lA} className="mo-layer" style={{ width: a.w, height: a.h, transformOrigin: '0 0' }}><Side side="from"><ElementContent el={strip(a)} theme={theme} mode="thumb" /></Side></div>
+      {!single && <div ref={lB} className="mo-layer" style={{ width: b.w, height: b.h, transformOrigin: '0 0' }}><Side side="to"><ElementContent el={strip(b)} theme={theme} mode="thumb" /></Side></div>}
     </>
   );
 }
@@ -668,6 +674,7 @@ export function MorphStage(props: MorphStageProps) {
   const ctx = useMemo(() => ({ add(fn: FrameFn) { fns.current.add(fn); return () => { fns.current.delete(fn); }; } }), []);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
+  const sides = useMemo(() => ({ from: props.fromHidden ?? null, to: props.toHidden ?? null }), [props.fromHidden, props.toHidden]);
 
   // Measure + plan before first paint.
   useLayoutEffect(() => {
@@ -715,11 +722,13 @@ export function MorphStage(props: MorphStageProps) {
   }
 
   return (
+    <SidesCtx.Provider value={sides}>
     <FrameCtx.Provider value={ctx}>
       <div className="slide morph-stage" style={{ position: 'absolute', left: 0, top: 0, width, height, overflow: 'hidden', ...themeVars(theme) }}>
         <BgItem from={from} to={to} theme={theme} />
         {content}
       </div>
     </FrameCtx.Provider>
+    </SidesCtx.Provider>
   );
 }

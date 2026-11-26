@@ -24,10 +24,31 @@ function observe(el: Element, root: Element | null, cb: (v: boolean) => void) {
   return () => { ioCbs.delete(el); io?.unobserve(el); };
 }
 
+// Mount at most a couple of thumbnails per frame so fast scrolling never commits
+// dozens of full slides in one frame (DOM commit is not interruptible).
+const mountQueue: (() => void)[] = [];
+let pumping = false;
+function scheduleMount(fn: () => void) {
+  mountQueue.push(fn);
+  if (pumping) return;
+  pumping = true;
+  const pump = () => {
+    for (let i = 0; i < 2 && mountQueue.length; i++) mountQueue.shift()!();
+    if (mountQueue.length) requestAnimationFrame(pump); else pumping = false;
+  };
+  requestAnimationFrame(pump);
+}
+
 const LazyThumb = memo(function LazyThumb({ slide, theme, W, H }: { slide: Slide; theme: Theme; W: number; H: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [vis, setVis] = useState(false);
-  useEffect(() => observe(ref.current!, ref.current!.closest('.nav-list'), (v) => startTransition(() => setVis(v))), []);
+  useEffect(() => {
+    let alive = true;
+    const off = observe(ref.current!, ref.current!.closest('.nav-list'), (v) => {
+      if (v) scheduleMount(() => { if (alive) startTransition(() => setVis(true)); });
+    });
+    return () => { alive = false; off(); };
+  }, []);
   return (
     <div ref={ref} style={{ width: THUMB_W, height: (H / W) * THUMB_W }}>
       {vis ? <SlideThumb slide={slide} theme={theme} width={W} height={H} boxWidth={THUMB_W} /> : <div style={{ width: '100%', height: '100%', background: theme.colors.bg }} />}
@@ -35,15 +56,15 @@ const LazyThumb = memo(function LazyThumb({ slide, theme, W, H }: { slide: Slide
   );
 });
 
-const Item = memo(function Item({ slide, index, theme, W, H, active, selected, onDown, dropBefore, dropAfter }: {
-  slide: Slide; index: number; theme: Theme; W: number; H: number; active: boolean; selected: boolean;
+const Item = memo(function Item({ slide, index, theme, W, H, height, active, selected, onDown, dropBefore, dropAfter }: {
+  slide: Slide; index: number; theme: Theme; W: number; H: number; height: number; active: boolean; selected: boolean;
   onDown: (e: React.PointerEvent, id: string) => void; dropBefore: boolean; dropAfter: boolean;
 }) {
   const t = slide.transition.type;
   return (
     <div className={'nav-item' + (active ? ' active' : '') + (selected ? ' selected' : '') + (slide.hidden ? ' skipped' : '')}
       data-slide={slide.id}
-      style={{ containIntrinsicSize: `${THUMB_W}px ${(H / W) * THUMB_W + 14}px` }}
+      style={{ height }}
       onPointerDown={(e) => onDown(e, slide.id)}
       onContextMenu={(e) => { if (!useEditor.getState().slideSelection.includes(slide.id)) setSlide(slide.id); openContextMenu(e, slideMenu()); }}>
       {dropBefore && <div className="nav-drop before" />}
@@ -71,11 +92,34 @@ export function Navigator() {
   const [drop, setDrop] = useState<number | null>(null);
   const drag = useRef<{ ids: string[]; startY: number; active: boolean } | null>(null);
 
+  // ---- Windowing: only slides near the viewport are rendered (constant cost per edit). ----
+  const ITEM_H = Math.round((deck.height / deck.width) * THUMB_W) + 10;
+  const PAD_TOP = 10;
+  const n = deck.slides.length;
+  const [view, setView] = useState({ top: 0, h: 800 });
+  useEffect(() => {
+    const el = listRef.current!;
+    let raf = 0;
+    const read = () => { raf = 0; setView((v) => (v.top === el.scrollTop && v.h === el.clientHeight ? v : { top: el.scrollTop, h: el.clientHeight })); };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(read); };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    read();
+    return () => { el.removeEventListener('scroll', onScroll); ro.disconnect(); cancelAnimationFrame(raf); };
+  }, []);
+  const start = Math.max(0, Math.floor((view.top - PAD_TOP) / ITEM_H) - 6);
+  const end = Math.min(n, Math.ceil((view.top + view.h) / ITEM_H) + 6);
+
   // Keep the active slide visible
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-slide="${slideId}"]`);
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [slideId]);
+    const el = listRef.current;
+    const i = liveDeck.slides.findIndex((x) => x.id === slideId);
+    if (!el || i < 0) return;
+    const top = PAD_TOP + i * ITEM_H, bottom = top + ITEM_H;
+    if (top < el.scrollTop) el.scrollTop = top - 4;
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight + 4;
+  }, [slideId, ITEM_H]); // eslint-disable-line
 
   const onDownImpl = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0) return;
@@ -106,12 +150,9 @@ export function Navigator() {
   const onDown = useCallback((e: React.PointerEvent, id: string) => downRef.current(e, id), []);
 
   const indexAt = (y: number): number => {
-    const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.nav-item') ?? []);
-    for (let i = 0; i < items.length; i++) {
-      const r = items[i].getBoundingClientRect();
-      if (y < r.top + r.height / 2) return i;
-    }
-    return items.length;
+    const el = listRef.current!;
+    const rel = y - el.getBoundingClientRect().top + el.scrollTop - PAD_TOP;
+    return Math.max(0, Math.min(n, Math.round(rel / ITEM_H)));
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -148,11 +189,16 @@ export function Navigator() {
     <aside className="navigator">
       <div ref={listRef} className="nav-list" tabIndex={0} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onKeyDown={onKeyDown}
         onContextMenu={(e) => { if (e.target === e.currentTarget) openContextMenu(e, [{ label: 'New Slide', action: () => C.addSlide() }, { label: 'Paste', action: () => C.pasteFromMenu() }]); }}>
-        {deck.slides.map((s, i) => (
-          <Item key={s.id} slide={s} index={i} theme={deck.theme} W={deck.width} H={deck.height}
-            active={s.id === slideId} selected={slideSel.includes(s.id) && slideSel.length > 1}
-            onDown={onDown} dropBefore={drop === i} dropAfter={drop === deck.slides.length && i === deck.slides.length - 1} />
-        ))}
+        <div style={{ paddingTop: start * ITEM_H, paddingBottom: (n - end) * ITEM_H }}>
+          {deck.slides.slice(start, end).map((s, k) => {
+            const i = start + k;
+            return (
+              <Item key={s.id} slide={s} index={i} theme={deck.theme} W={deck.width} H={deck.height} height={ITEM_H}
+                active={s.id === slideId} selected={slideSel.includes(s.id) && slideSel.length > 1}
+                onDown={onDown} dropBefore={drop === i} dropAfter={drop === n && i === n - 1} />
+            );
+          })}
+        </div>
       </div>
       <div className="nav-foot">
         <button ref={addBtn} className="btn plain nav-add" title="Add Slide" onClick={() => C.addSlide()}><Plus size={15} strokeWidth={2} /> Add Slide</button>
