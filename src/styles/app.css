@@ -327,6 +327,7 @@
 .share-remember { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--label-2); margin-top: 6px; user-select: none; }
 .share-link { display: flex; gap: 6px; }
 .share-link .field { flex: 1; height: 24px; font-family: var(--font-mono); font-size: 12px; }
+.share-link-label { font-size: 11px; color: var(--label-2); margin: 6px 0 3px; }
 .share-progress { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--label-2); }
 .share-progress .bar { height: 5px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
 .share-progress .bar > div { height: 100%; background: var(--accent); transition: width .2s; }

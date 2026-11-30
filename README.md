@@ -43,6 +43,16 @@ Node 18 or newer works locally. Vercel builds with Node 24.
 
 Shared links have the form `https://<your-app>/p/<id>`. Only the browser that first published a deck holds its private edit key, so only that browser can republish over the same link.
 
+## GitHub Pages mirror
+
+`.github/workflows/pages.yml` deploys the same app to GitHub Pages on every push to `master`. The two sites back each other up:
+
+- Either site can publish. The Pages copy calls the Vercel functions (`VITE_API_ORIGIN`), which accept cross-origin calls only from the origins in `CORS_ORIGINS` (default: the GitHub Pages origin). The password is still required.
+- Every published deck gets a link on each site (`VITE_SITES`, primary first), and either link plays it.
+- If the functions can't be reached, viewers load the deck straight from the public Blob store (`VITE_BLOB_BASE`).
+
+Both sites read from one Blob store, so a Blob outage affects both. Presentations you haven't published live in each browser's storage for that site, so they don't move between the two sites. Use Save to Computer to move them.
+
 ## Architecture
 
 | Path | Purpose |

@@ -27,6 +27,8 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Publish and play through the Vercel functions (the copy on Vercel uses its own origin).
+          VITE_API_ORIGIN: https://powerprez.vercel.app
       # Single-page app: GitHub Pages serves 404.html for unknown paths (/edit/…, /play/…).
       - run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v3

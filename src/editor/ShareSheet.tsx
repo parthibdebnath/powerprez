@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Copy, Globe, Download, ExternalLink, FileDown, Lock } from 'lucide-react';
 import { Sheet } from '../ui/Dialog';
 import { useEditor, toast } from '../store/editor';
-import { publishDeck, publishingStatus, getPubRecord, shareUrl } from '../io/publish';
+import { publishDeck, publishingStatus, getPubRecord, shareUrls } from '../io/publish';
 import { saveToComputer, exportPdf, flushSave } from './actions';
 
 export function ShareSheet({ onClose }: { onClose: () => void }) {
@@ -14,7 +14,8 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
   // Only kept in this browser when asked (school PCs are shared).
   const [remember, setRemember] = useState(() => !!localStorage.getItem('pp.publishPassword'));
   const rec = getPubRecord(deck.id);
-  const [url, setUrl] = useState<string | null>(rec ? shareUrl(rec.id) : null);
+  const [urls, setUrls] = useState<string[] | null>(rec ? shareUrls(rec.id) : null);
+  const url = urls?.[0] ?? null;
 
   useEffect(() => { publishingStatus().then(setStatus); }, []);
 
@@ -26,7 +27,7 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
       const u = await publishDeck(useEditor.getState().deck!, { password, onProgress: (p, label) => setBusy({ p, label }) });
       if (remember) localStorage.setItem('pp.publishPassword', password);
       else localStorage.removeItem('pp.publishPassword');
-      setUrl(u);
+      setUrls(shareUrls(getPubRecord(deck.id)!.id));
       await navigator.clipboard?.writeText(u).catch(() => {});
       toast('Link copied to clipboard');
     } catch (e) {
@@ -36,7 +37,7 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const copy = async () => { if (url) { await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copied'); } };
+  const copy = async (u: string) => { await navigator.clipboard.writeText(u).catch(() => {}); toast('Link copied'); };
   const available = status !== 'loading' && status?.publishing;
 
   return (
@@ -51,8 +52,8 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
             {status === 'loading' && <div className="share-sub">Checking publishing…</div>}
             {status !== 'loading' && !available && (
               <div className="share-warn">
-                {location.hostname.endsWith('.github.io')
-                  ? <>Publishing links isn’t available on this site. Use “Save to Computer” and share the .pprez file instead.</>
+                {status === null
+                  ? <>Can’t reach the publishing server right now. Try again in a moment, or use “Save to Computer” and share the .pprez file.</>
                   : <>Publishing isn’t set up on this deployment yet. Connect a <b>Vercel Blob</b> store to the project (Storage → Create → Blob) and redeploy. Until then, use “Save to Computer” and share the file.</>}
               </div>
             )}
@@ -62,13 +63,16 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
                 <label className="share-remember"><input type="checkbox" checked={remember} onChange={(e) => { setRemember(e.target.checked); if (!e.target.checked) localStorage.removeItem('pp.publishPassword'); }} /> Remember on this browser</label>
               </>
             )}
-            {url && (
-              <div className="share-link">
-                <input className="field" readOnly value={url} onFocus={(e) => e.target.select()} />
-                <button className="btn" onClick={copy}><Copy size={13} /> Copy</button>
-                <a className="btn" href={url} target="_blank" rel="noreferrer"><ExternalLink size={13} /></a>
+            {urls && urls.map((u, i) => (
+              <div key={u}>
+                {urls.length > 1 && <div className="share-link-label">{i === 0 ? 'Link' : 'Backup link'}</div>}
+                <div className="share-link">
+                  <input className="field" readOnly value={u} onFocus={(e) => e.target.select()} />
+                  <button className="btn" onClick={() => copy(u)}><Copy size={13} /> Copy</button>
+                  <a className="btn" href={u} target="_blank" rel="noreferrer"><ExternalLink size={13} /></a>
+                </div>
               </div>
-            )}
+            ))}
             {busy && (
               <div className="share-progress"><div className="bar"><div style={{ width: `${Math.round(busy.p * 100)}%` }} /></div><span>{busy.label}</span></div>
             )}

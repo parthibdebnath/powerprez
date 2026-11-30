@@ -46,3 +46,32 @@ export async function checkSecret(secret: string | undefined): Promise<void> {
     throw new Error('Publishing password is incorrect.');
   }
 }
+
+// Cross-origin access: the GitHub Pages copy of the app publishes and plays through these functions.
+// Only listed origins may call the write endpoints; the password is still required either way.
+const ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || 'https://parthibdebnath.github.io')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+
+/** CORS headers for a request from an allowed origin (empty for same-origin or unknown origins). */
+export function corsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('origin');
+  if (!origin || !ALLOWED_ORIGINS.includes(origin)) return {};
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type',
+    'access-control-max-age': '86400',
+    vary: 'Origin',
+  };
+}
+
+/** Answer a CORS preflight. */
+export function preflight(request: Request): Response {
+  return new Response(null, { status: 204, headers: corsHeaders(request) });
+}
+
+/** Copy CORS headers onto a response. */
+export function withCors(request: Request, res: Response): Response {
+  for (const [k, v] of Object.entries(corsHeaders(request))) res.headers.set(k, v);
+  return res;
+}

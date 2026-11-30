@@ -1,7 +1,7 @@
 import type { Deck } from '../model/types';
 import { getAssetBlob } from './db';
 import { uid } from '../model/util';
-import { appUrl } from '../router';
+import { BLOB_BASE, SITES, api } from '../config';
 
 // Publishing: uploads media + deck JSON to Vercel Blob through /api/upload
 // (client uploads, so large videos never pass through a function).
@@ -16,11 +16,13 @@ export function getPubRecord(docId: string): PubRecord | null {
 function savePubRecord(docId: string, r: PubRecord) { localStorage.setItem(KEY(docId), JSON.stringify(r)); }
 export function forgetPubRecord(docId: string) { localStorage.removeItem(KEY(docId)); }
 
-export function shareUrl(pubId: string) { return `${location.origin}${appUrl(`/p/${pubId}`)}`; }
+/** Watch links for a published deck, one per site (primary first). */
+export function shareUrls(pubId: string): string[] { return SITES.map((s: string) => `${s}/p/${pubId}`); }
+export function shareUrl(pubId: string) { return shareUrls(pubId)[0]; }
 
 export async function publishingStatus(): Promise<{ publishing: boolean; passwordRequired: boolean } | null> {
   try {
-    const r = await fetch('/api/status', { cache: 'no-store' });
+    const r = await fetch(api('/api/status'), { cache: 'no-store' });
     if (!r.ok) return null;
     return await r.json();
   } catch { return null; }
@@ -30,7 +32,7 @@ export async function publishingStatus(): Promise<{ publishing: boolean; passwor
 export async function verifyPublishPassword(password: string): Promise<void> {
   let r: Response;
   try {
-    r = await fetch('/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }), cache: 'no-store' });
+    r = await fetch(api('/api/auth'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }), cache: 'no-store' });
   } catch { throw new Error('Could not reach the publishing server. Check your connection.'); }
   if (r.ok) return;
   let msg = 'Publishing password is incorrect.';
@@ -57,7 +59,7 @@ export async function publishDeck(deck: Deck, opts: { password?: string; onProgr
       if (!blob) { done++; continue; }
       prog(`Uploading media ${done + 1} of ${ids.length}…`);
       const r = await upload(`decks/${rec.id}/assets/${id}`, blob, {
-        access: 'public', handleUploadUrl: '/api/upload', clientPayload: payload,
+        access: 'public', handleUploadUrl: api('/api/upload'), clientPayload: payload,
         contentType: deck.assets[id].mime || blob.type, multipart: blob.size > 20 * 1024 * 1024,
       });
       rec.assets[id] = r.url;
@@ -72,7 +74,7 @@ export async function publishDeck(deck: Deck, opts: { password?: string; onProgr
   for (const [id, a] of Object.entries(out.assets)) a.url = rec.assets[id];
   prog('Publishing…');
   await upload(`decks/${rec.id}/deck.json`, new Blob([JSON.stringify(out)], { type: 'application/json' }), {
-    access: 'public', handleUploadUrl: '/api/upload', clientPayload: payload, contentType: 'application/json',
+    access: 'public', handleUploadUrl: api('/api/upload'), clientPayload: payload, contentType: 'application/json',
   });
   done++;
   rec.publishedAt = Date.now();
@@ -81,8 +83,20 @@ export async function publishDeck(deck: Deck, opts: { password?: string; onProgr
   return shareUrl(rec.id);
 }
 
+/** Load a published deck: through the API, or straight from storage if the API is unreachable. */
 export async function fetchPublished(pubId: string): Promise<Deck> {
-  const r = await fetch(`/api/deck?id=${encodeURIComponent(pubId)}`);
-  if (!r.ok) throw new Error(r.status === 404 ? 'This presentation could not be found. It may have been unpublished.' : 'Could not load the presentation.');
-  return (await r.json()) as Deck;
+  let notFound = false;
+  try {
+    const r = await fetch(api(`/api/deck?id=${encodeURIComponent(pubId)}`));
+    if (r.ok) return (await r.json()) as Deck;
+    notFound = r.status === 404;
+  } catch { /* API down or unreachable: try storage */ }
+  if (!notFound && /^[A-Za-z0-9]{12,32}$/.test(pubId)) {
+    try {
+      const r = await fetch(`${BLOB_BASE}/decks/${pubId}/deck.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (r.ok) return (await r.json()) as Deck;
+      notFound = r.status === 404;
+    } catch { /* fall through */ }
+  }
+  throw new Error(notFound ? 'This presentation could not be found. It may have been unpublished.' : 'Could not load the presentation.');
 }
