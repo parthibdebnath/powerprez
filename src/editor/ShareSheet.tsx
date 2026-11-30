@@ -48,7 +48,9 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
             {status === 'loading' && <div className="share-sub">Checking publishing…</div>}
             {status !== 'loading' && !available && (
               <div className="share-warn">
-                Publishing isn’t set up on this deployment yet. Connect a <b>Vercel Blob</b> store to the project (Storage → Create → Blob) and redeploy. Until then, use “Save to Computer” and share the file.
+                {location.hostname.endsWith('.github.io')
+                  ? <>Publishing links isn’t available on this site. Use “Save to Computer” and share the .pprez file instead.</>
+                  : <>Publishing isn’t set up on this deployment yet. Connect a <b>Vercel Blob</b> store to the project (Storage → Create → Blob) and redeploy. Until then, use “Save to Computer” and share the file.</>}
               </div>
             )}
             {available && status && status.passwordRequired && (

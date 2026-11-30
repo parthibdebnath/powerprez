@@ -56,7 +56,7 @@ export function AlertHost() {
   const primary = cur.buttons.find((b) => b.primary || b.danger) || cur.buttons[cur.buttons.length - 1];
   return (
     <Sheet open onClose={() => done('cancel')} width={300} className="alert">
-      <div className="alert-icon"><img src="/icon.svg" alt="" width={52} height={52} /></div>
+      <div className="alert-icon"><img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width={52} height={52} /></div>
       <div className="alert-title">{cur.title}</div>
       {cur.message && <div className="alert-msg">{cur.message}</div>}
       {cur.input && (

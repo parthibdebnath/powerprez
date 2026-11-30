@@ -29,7 +29,7 @@ export function MenuBar() {
   return (
     <div className="titlebar">
       <div className="menubar" role="menubar">
-        <button className="menubar-app" title="All Presentations" onClick={goHome}><img src="/icon.svg" width={16} height={16} alt="" /></button>
+        <button className="menubar-app" title="All Presentations" onClick={goHome}><img src={`${import.meta.env.BASE_URL}icon.svg`} width={16} height={16} alt="" /></button>
         {menus.map((m, i) => (
           <button
             key={m.title}

@@ -5,6 +5,7 @@ import { MorphStage } from './engine/MorphStage';
 import { SlideView } from './render/SlideView';
 import type { Deck, SlideElement, TextStyle, TextBody, TextElement } from './model/types';
 import { makeText, makeShape, textBody } from './model/defaults';
+import { appUrl } from './router';
 
 // Engine test harness:
 //   /__test                       → play the sample deck
@@ -22,7 +23,7 @@ export default function TestPage() {
       const d = stressDeck(n || 300, per || 40);
       await saveDoc(d);
       console.log('stress deck saved in', Math.round(performance.now() - t0), 'ms');
-      location.href = q.get('play') ? `/__test?playdoc=${d.id}` : `/edit/${d.id}`;
+      location.href = appUrl(q.get('play') ? `/__test?playdoc=${d.id}` : `/edit/${d.id}`);
     });
     return null;
   }

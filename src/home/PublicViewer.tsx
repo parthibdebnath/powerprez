@@ -37,13 +37,13 @@ export function PublicViewer({ id }: { id: string }) {
     }
   };
 
-  if (error) return <div className="center-fill col"><img src="/icon.svg" width={56} height={56} alt="" /><div className="empty-title">{error}</div></div>;
+  if (error) return <div className="center-fill col"><img src={`${import.meta.env.BASE_URL}icon.svg`} width={56} height={56} alt="" /><div className="empty-title">{error}</div></div>;
   if (!deck) return <div className="center-fill"><div className="spinner" /></div>;
 
   return (
     <div className="public">
       <header className="pub-head">
-        <div className="pub-title"><img src="/icon.svg" width={22} height={22} alt="" /><span>{deck.title}</span></div>
+        <div className="pub-title"><img src={`${import.meta.env.BASE_URL}icon.svg`} width={22} height={22} alt="" /><span>{deck.title}</span></div>
         <div className="pub-actions">
           {deck.settings.allowDownload && <button className="btn" onClick={download}><Download size={14} /> Download</button>}
           <button className="btn" onClick={() => setPlaying({ presenter: true })}><MonitorPlay size={14} /> Present</button>

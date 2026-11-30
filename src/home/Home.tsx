@@ -82,7 +82,7 @@ export function Home() {
       onDragLeave={() => setDrag(false)}
       onDrop={async (e) => { e.preventDefault(); setDrag(false); const f = Array.from(e.dataTransfer.files).find((x) => x.name.endsWith('.pprez')); if (f) { const d = await openDeckFile(f); if (d) navigate(`/edit/${d.id}`); } }}>
       <header className="home-bar">
-        <div className="home-brand"><img src="/icon.svg" width={26} height={26} alt="" /><span>Powerprez</span></div>
+        <div className="home-brand"><img src={`${import.meta.env.BASE_URL}icon.svg`} width={26} height={26} alt="" /><span>Powerprez</span></div>
         <div className="home-search"><Search size={13} /><input placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <div className="home-actions">
           <button className="btn" onClick={openFromComputer}><FolderOpen size={14} /> Open…</button>
