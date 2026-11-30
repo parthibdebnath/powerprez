@@ -26,7 +26,20 @@ export async function publishingStatus(): Promise<{ publishing: boolean; passwor
   } catch { return null; }
 }
 
+/** Check the publishing password with the server before uploading anything. */
+export async function verifyPublishPassword(password: string): Promise<void> {
+  let r: Response;
+  try {
+    r = await fetch('/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }), cache: 'no-store' });
+  } catch { throw new Error('Could not reach the publishing server. Check your connection.'); }
+  if (r.ok) return;
+  let msg = 'Publishing password is incorrect.';
+  try { msg = ((await r.json()) as { error?: string }).error || msg; } catch { /* keep default */ }
+  throw new Error(msg);
+}
+
 export async function publishDeck(deck: Deck, opts: { password?: string; onProgress?: (p: number, label: string) => void } = {}): Promise<string> {
+  await verifyPublishPassword(opts.password || '');
   const { upload } = await import('@vercel/blob/client');
   const rec: PubRecord = getPubRecord(deck.id) || { id: uid(16), editKey: uid(32), assets: {} };
   const payload = JSON.stringify({ editKey: rec.editKey, password: opts.password || '' });

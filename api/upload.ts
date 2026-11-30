@@ -1,5 +1,5 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
-import { ID_RE, checkOwner, checkSecret } from './_shared.js';
+import { ID_RE, checkOwner, checkSecret, publishingConfigured } from './_shared.js';
 
 // Issues short-lived client-upload tokens for publishing a deck.
 // Paths are restricted to decks/<id>/deck.json and decks/<id>/assets/<assetId>.
@@ -16,7 +16,8 @@ export async function POST(request: Request): Promise<Response> {
         const m = pathname.match(PATH_RE);
         if (!m || !ID_RE.test(m[1])) throw new Error('Invalid path');
         const payload = JSON.parse(clientPayload || '{}') as { editKey?: string; password?: string };
-        checkSecret(payload.password);
+        if (!publishingConfigured()) throw new Error('Publishing is not set up on this deployment.');
+        await checkSecret(payload.password);
         await checkOwner(m[1], payload.editKey || '');
         const isDeck = m[2] === 'deck.json';
         return {

@@ -28,7 +28,21 @@ export async function checkOwner(id: string, editKey: string): Promise<void> {
   }
 }
 
-export function checkSecret(secret: string | undefined) {
+/** Publishing is only allowed when both storage and a publishing password are configured (fail closed). */
+export function publishingConfigured(): boolean {
+  return !!process.env.BLOB_READ_WRITE_TOKEN && !!process.env.PUBLISH_PASSWORD;
+}
+
+/** Constant-time password check. Throws on a missing config or a wrong password (after a short delay to slow guessing). */
+export async function checkSecret(secret: string | undefined): Promise<void> {
   const need = process.env.PUBLISH_PASSWORD;
-  if (need && secret !== need) throw new Error('Publishing password is incorrect.');
+  if (!need) throw new Error('Publishing is disabled: no publishing password is configured on the server.');
+  // Compare fixed-length digests so the comparison time does not leak the length or prefix.
+  const [a, b] = await Promise.all([sha256(secret || ''), sha256(need)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  if (diff !== 0) {
+    await new Promise((r) => setTimeout(r, 1000));
+    throw new Error('Publishing password is incorrect.');
+  }
 }

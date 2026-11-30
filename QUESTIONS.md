@@ -6,9 +6,9 @@ Answer any time. I made a default choice for each one so work could continue, an
    *Default for now:* I'm building neither, and using Powerprez's own `.pprez` format plus PDF export.
 
 2. **Who can publish?** Publishing uses Vercel Blob storage on your account.
-   - Optionally, a `PUBLISH_PASSWORD` environment variable makes publishing require a password, which stops strangers from filling your storage.
+   - A `PUBLISH_PASSWORD` environment variable (server-side only) is required to publish, which stops strangers from filling your storage.
    - Links are public to anyone who has them, but they're unguessable.
-   - *Default for now:* if the password variable is set, it's required; otherwise anyone can publish.
+   - *Decided:* publishing is off until `PUBLISH_PASSWORD` is set (fails closed).
 
 3. **Deploying.** The Vercel connector failed to connect in this session and the Vercel CLI isn't installed, so I haven't deployed.
    - When you're ready, either run `npm i -g vercel` and then `vercel` in the project folder, or import the repository in the Vercel dashboard.

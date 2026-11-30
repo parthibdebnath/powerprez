@@ -1,7 +1,7 @@
+import { publishingConfigured } from './_shared.js';
+
 // GET /api/status → whether publishing is configured on this deployment.
+// Publishing always requires the server-side PUBLISH_PASSWORD; the password itself is never sent to clients.
 export function GET(): Response {
-  return Response.json({
-    publishing: !!process.env.BLOB_READ_WRITE_TOKEN,
-    passwordRequired: !!process.env.PUBLISH_PASSWORD,
-  });
+  return Response.json({ publishing: publishingConfigured(), passwordRequired: true });
 }

@@ -39,7 +39,7 @@ Node 18 or newer works locally. Vercel builds with Node 24.
 
 1. Import the repository in Vercel, or run `npm i -g vercel` and then `vercel` in this folder. The framework is detected as Vite.
 2. To enable **publishing**, go to Storage → Create → **Blob** and connect the store to the project. This sets `BLOB_READ_WRITE_TOKEN`. Then redeploy.
-3. Optionally set `PUBLISH_PASSWORD` so that only people who know it can publish.
+3. Set `PUBLISH_PASSWORD` (Settings → Environment Variables, Production) and redeploy. It's required: publishing stays off until it is set, so nobody else can write to your storage. It's checked only on the server and is never included in the site's code. Use a long random value, e.g. from `openssl rand -base64 24`.
 
 Shared links have the form `https://<your-app>/p/<id>`. Only the browser that first published a deck holds its private edit key, so only that browser can republish over the same link.
 

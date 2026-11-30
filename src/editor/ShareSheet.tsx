@@ -11,6 +11,8 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState<{ p: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState(() => localStorage.getItem('pp.publishPassword') || '');
+  // Only kept in this browser when asked (school PCs are shared).
+  const [remember, setRemember] = useState(() => !!localStorage.getItem('pp.publishPassword'));
   const rec = getPubRecord(deck.id);
   const [url, setUrl] = useState<string | null>(rec ? shareUrl(rec.id) : null);
 
@@ -21,8 +23,9 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
     setBusy({ p: 0, label: 'Preparing…' });
     try {
       await flushSave();
-      if (password) localStorage.setItem('pp.publishPassword', password);
       const u = await publishDeck(useEditor.getState().deck!, { password, onProgress: (p, label) => setBusy({ p, label }) });
+      if (remember) localStorage.setItem('pp.publishPassword', password);
+      else localStorage.removeItem('pp.publishPassword');
       setUrl(u);
       await navigator.clipboard?.writeText(u).catch(() => {});
       toast('Link copied to clipboard');
@@ -53,8 +56,11 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
                   : <>Publishing isn’t set up on this deployment yet. Connect a <b>Vercel Blob</b> store to the project (Storage → Create → Blob) and redeploy. Until then, use “Save to Computer” and share the file.</>}
               </div>
             )}
-            {available && status && status.passwordRequired && (
-              <div className="share-row"><Lock size={13} /><input className="field" type="password" placeholder="Publishing password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.stopPropagation()} /></div>
+            {available && (
+              <>
+                <div className="share-row"><Lock size={13} /><input className="field" type="password" autoComplete="current-password" placeholder="Publishing password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && password && !busy) publish(); }} /></div>
+                <label className="share-remember"><input type="checkbox" checked={remember} onChange={(e) => { setRemember(e.target.checked); if (!e.target.checked) localStorage.removeItem('pp.publishPassword'); }} /> Remember on this browser</label>
+              </>
             )}
             {url && (
               <div className="share-link">
@@ -68,7 +74,7 @@ export function ShareSheet({ onClose }: { onClose: () => void }) {
             )}
             {error && <div className="share-error">{error}</div>}
             <div className="share-actions">
-              <button className="btn primary large" disabled={!available || !!busy} onClick={publish}>{url ? 'Update Published Version' : 'Publish & Copy Link'}</button>
+              <button className="btn primary large" disabled={!available || !!busy || !password} onClick={publish}>{url ? 'Update Published Version' : 'Publish & Copy Link'}</button>
             </div>
           </div>
         </div>
