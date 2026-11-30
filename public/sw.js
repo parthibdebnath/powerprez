@@ -3,6 +3,8 @@
 // - navigations: network-first, falling back to the cached app shell
 // - /api/*: never cached (publishing / published decks are always fresh)
 const CACHE = 'powerprez-v1';
+// Scope path: '/' at the domain root, '/powerprez/' on GitHub Pages.
+const BASE = new URL(self.registration.scope).pathname;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
@@ -16,9 +18,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith(BASE + 'api/')) return;
 
-  if (url.pathname.startsWith('/assets/')) {
+  if (url.pathname.startsWith(BASE + 'assets/')) {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       const hit = await cache.match(req);
@@ -35,10 +37,10 @@ self.addEventListener('fetch', (e) => {
       const cache = await caches.open(CACHE);
       try {
         const res = await fetch(req);
-        if (res.ok) cache.put('/', res.clone());
+        if (res.ok) cache.put(BASE, res.clone());
         return res;
       } catch {
-        return (await cache.match('/')) || Response.error();
+        return (await cache.match(BASE)) || Response.error();
       }
     })());
     return;

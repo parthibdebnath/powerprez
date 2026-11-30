@@ -6,6 +6,7 @@ import { Player, type PlayerControl, type PlayerState } from './Player';
 import { SlideThumb } from '../render/SlideView';
 import { preloadDeckAssets, assetUrlSync } from '../io/db';
 import { useEditor, toast } from '../store/editor';
+import { appUrl } from '../router';
 
 export type ChannelMsg =
   | { type: 'cmd'; cmd: 'next' | 'prev' }
@@ -137,7 +138,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       const m = e.data;
       if (m.type === 'ready') { const s = player.current?.getState(); if (s) bc.postMessage({ type: 'goto', index: s.index, step: s.step } satisfies ChannelMsg); }
     };
-    const url = audienceUrl || `/play/${cid}?slide=${start}`;
+    const url = appUrl(audienceUrl || `/play/${cid}?slide=${start}`);
     const w = window.open(url, 'pp-audience', 'popup=yes,width=1280,height=760');
     if (!w) toast('Allow pop-ups to open the audience window, or press “Open Audience Window”.');
     audience.current = w;
@@ -180,7 +181,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
     return createPortal(
       <PresenterView deck={deck} start={startIdx} playerRef={player} state={state} setState={setState}
         onNext={next} onPrev={prev} onGoto={goto} onExit={onExit}
-        onReopen={() => { const w = window.open(audienceUrl || `/play/${cid}?slide=${state?.index ?? start}`, 'pp-audience', 'popup=yes,width=1280,height=760'); audience.current = w; }}
+        onReopen={() => { const w = window.open(appUrl(audienceUrl || `/play/${cid}?slide=${state?.index ?? start}`), 'pp-audience', 'popup=yes,width=1280,height=760'); audience.current = w; }}
         onSingle={() => { send({ type: 'end' }); setPresenterMode(false); }} />,
       document.body,
     );

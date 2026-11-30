@@ -6,14 +6,24 @@ const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 window.addEventListener('popstate', notify);
 
+// Base path the app is served under ('' at the domain root, '/powerprez' on GitHub Pages).
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+/** App-relative path ('/edit/x') to a real URL path under the deploy base. */
+export function appUrl(path: string): string { return BASE + path; }
+
+function stripBase(p: string): string {
+  return BASE && (p === BASE || p.startsWith(BASE + '/')) ? p.slice(BASE.length) || '/' : p;
+}
+
 export function navigate(path: string, replace = false) {
-  if (replace) history.replaceState(null, '', path);
-  else history.pushState(null, '', path);
+  if (replace) history.replaceState(null, '', appUrl(path));
+  else history.pushState(null, '', appUrl(path));
   notify();
 }
 
 export function useLocation(): string {
-  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => location.pathname + location.search);
+  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => stripBase(location.pathname) + location.search);
 }
 
 export type Route =

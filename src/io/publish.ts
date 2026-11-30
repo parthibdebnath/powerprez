@@ -1,6 +1,7 @@
 import type { Deck } from '../model/types';
 import { getAssetBlob } from './db';
 import { uid } from '../model/util';
+import { appUrl } from '../router';
 
 // Publishing: uploads media + deck JSON to Vercel Blob through /api/upload
 // (client uploads, so large videos never pass through a function).
@@ -15,7 +16,7 @@ export function getPubRecord(docId: string): PubRecord | null {
 function savePubRecord(docId: string, r: PubRecord) { localStorage.setItem(KEY(docId), JSON.stringify(r)); }
 export function forgetPubRecord(docId: string) { localStorage.removeItem(KEY(docId)); }
 
-export function shareUrl(pubId: string) { return `${location.origin}/p/${pubId}`; }
+export function shareUrl(pubId: string) { return `${location.origin}${appUrl(`/p/${pubId}`)}`; }
 
 export async function publishingStatus(): Promise<{ publishing: boolean; passwordRequired: boolean } | null> {
   try {
