@@ -9,7 +9,7 @@ import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type
 import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
 import { isTyping, runTyping } from '../engine/typing';
-import { isGenie, runGenie } from '../engine/genie';
+import { isGenie, runGenie, prepareGenie } from '../engine/genie';
 
 // ============================================================================
 // Slideshow player.
@@ -211,7 +211,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       }
       if (isGenie(anim)) {
         const ga = runGenie(node, anim, el, W, H, base.opacity ?? el.opacity ?? 1, start, duration);
-        if (ga) { anims.push(...ga); continue; }
+        if (ga) { anims.push(ga); continue; }
       }
       anims.push(node.animate(spec.keyframes, {
         duration: Math.max(1, anim.duration), delay: start, fill: 'both', easing: spec.easing,
@@ -258,6 +258,22 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     }
   }, [trans, slideIdx]); // eslint-disable-line
   useEffect(() => () => { gifMaps.current.forEach((m) => m.forEach((u) => URL.revokeObjectURL(u))); gifMaps.current.clear(); }, []);
+
+  // Capture objects with a Genie build ahead of time (while idle) so the click plays instantly.
+  useEffect(() => {
+    if (trans || !slide || instant) return;
+    const pending = steps.slice(step).flatMap((s) => s.items).filter((it) => isGenie(it.anim));
+    if (!pending.length) return;
+    return whenIdle(() => {
+      const root = roots.current.get(slide.id);
+      if (!root) return;
+      for (const { anim } of pending) {
+        const node = root.querySelector<HTMLElement>(`[data-el="${CSS.escape(anim.elementId)}"]`);
+        const el = findDeep(slide.elements, anim.elementId);
+        if (node && el) prepareGenie(node, el);
+      }
+    });
+  }, [slide, step, steps, trans, instant]);
 
   // Auto-play first step (with/after previous at slide start) once the slide is shown.
   useEffect(() => {

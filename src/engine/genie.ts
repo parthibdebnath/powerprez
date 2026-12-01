@@ -2,10 +2,11 @@ import type { Animation as Build, SlideElement } from '../model/types';
 
 // macOS-style Genie (minimize to / restore from the Dock).
 //
-// The object is drawn as N thin strips (clipped copies of its content). Each strip is squeezed
-// toward the Dock point by a funnel curve and slides toward it, so together they bend like the
-// macOS window. Every strip gets its own precomputed WAAPI keyframes (transform + opacity only),
-// so the browser composites the whole effect without per-frame JavaScript.
+// The object is captured once, ahead of time, as a bitmap at the screen's real resolution
+// (prepareGenie, run while the slide sits idle). During the build a canvas replaces it and the
+// bitmap is redrawn every frame one device-pixel row (or column) at a time, each squeezed to the
+// exact width of the funnel at that point. That gives a continuous curve with no strips or
+// seams, and costs only a few hundred drawImage calls per frame (fine without a GPU).
 
 export const isGenie = (a: Build) => (a.kind === 'entrance' && a.effect === 'genie') || (a.kind === 'exit' && a.effect === 'genieOut');
 
@@ -13,111 +14,189 @@ const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x: number) => { x = clamp01(x); return x * x * (3 - 2 * x); };
 const easeInOut = (x: number) => { x = clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
 
-interface Frame { a: number; q0: number; q1: number; vis: number }
+/** Geometry of the effect in an "along / across" frame: along runs toward the Dock. */
+interface Geo { len: number; wid: number; dockAlong: number; dockAcross: number; dockWidth: number; travel: number }
 
 /**
- * Geometry in the "along/across" frame: `along` runs toward the Dock (0 = the edge of the object
- * farthest from it), `across` is perpendicular. Returns, for minimize progress t (0..1), where a
- * strip whose band center sits at `vc` (0..1 along the object) is: its along offset, and the
- * across extent it is squeezed to.
+ * For minimize progress t, a point at `along` (0 = the object's edge farthest from the Dock):
+ * how far it has slid toward the Dock, and the across-range [q0, q1] its row is squeezed into.
  */
-function stripAt(t: number, vc: number, len: number, wid: number, dockAlong: number, dockAcross: number, dockWidth: number): Frame {
-  const curve = smooth(t / 0.45);                  // funnel forms first…
-  const slide = easeInOut((t - 0.22) / 0.78);       // …while the window pours into the Dock
-  const travel = Math.max(dockAlong, len * 0.2);
-  const a = slide * travel;                         // all strips slide together
-  const pos = vc * len + a;                         // where this strip is now (along)
-  const u = clamp01(pos / Math.max(1, dockAlong));
-  const f = smooth(u) * curve;                      // squeeze grows toward the Dock
-  const q0 = (dockAcross - dockWidth / 2) * f;
-  const q1 = wid + (dockAcross + dockWidth / 2 - wid) * f;
-  const vis = pos > dockAlong + 1 ? 0 : 1;          // strips that reached the Dock are gone
-  return { a, q0, q1, vis };
+function funnel(t: number, along: number, g: Geo) {
+  const curve = smooth(t / 0.45);              // the funnel forms first…
+  const slide = easeInOut((t - 0.22) / 0.78);   // …while the object pours into the Dock
+  const a = slide * g.travel;
+  const pos = along + a;
+  const f = smooth(clamp01(pos / Math.max(1, g.dockAlong))) * curve;
+  return {
+    a, pos,
+    q0: (g.dockAcross - g.dockWidth / 2) * f,
+    q1: g.wid + (g.dockAcross + g.dockWidth / 2 - g.wid) * f,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+
+interface Raster { canvas: HTMLCanvasElement; k: number; pad: number }
+const cache = new WeakMap<HTMLElement, { key: string; p: Promise<Raster | null> }>();
+
+/** Room around the object for its shadow, in slide px. */
+const padOf = (el: SlideElement) => (el.shadow ? Math.ceil(el.shadow.blur + Math.max(Math.abs(el.shadow.x), Math.abs(el.shadow.y))) + 2 : 2);
+
+/** Device pixels per slide pixel for this node right now. */
+function pixelScale(node: HTMLElement, el: SlideElement) {
+  const r = node.getBoundingClientRect();
+  const css = el.w ? r.width / el.w : 1;
+  return Math.max(0.25, Math.min(css * (window.devicePixelRatio || 1), 4096 / Math.max(el.w, el.h, 1)));
+}
+
+/** Objects Genie can capture: not rotated or flipped, no media, no transformed ancestors. */
+function capturable(node: HTMLElement, el: SlideElement) {
+  if (el.rot || el.flipH || el.flipV) return false;
+  if (node.querySelector('video, audio, iframe')) return false;
+  for (let p = node.parentElement; p && !p.classList.contains('slide'); p = p.parentElement) {
+    const tf = getComputedStyle(p).transform;
+    if (tf && tf !== 'none') return false;
+  }
+  return true;
+}
+
+/** Capture the object (call while idle, before the build plays). Cached per node and size. */
+export function prepareGenie(node: HTMLElement, el: SlideElement): Promise<Raster | null> {
+  if (!capturable(node, el)) return Promise.resolve(null);
+  const k = pixelScale(node, el);
+  const key = JSON.stringify([el, Math.round(k * 100)]);
+  const hit = cache.get(node);
+  if (hit && hit.key === key) return hit.p;
+  const pad = padOf(el);
+  const p = (async () => {
+    try {
+      const { toCanvas } = await import('html-to-image');
+      const canvas = await toCanvas(node, {
+        width: el.w + pad * 2, height: el.h + pad * 2, pixelRatio: k,
+        // render the box at the capture origin, visible, without its slide placement
+        // (the clone carries every computed property, including the logical insets that would
+        //  otherwise win over left/top, so set those too)
+        style: { left: `${pad}px`, top: `${pad}px`, insetInlineStart: `${pad}px`, insetBlockStart: `${pad}px`, insetInlineEnd: 'auto', insetBlockEnd: 'auto', transform: 'none', translate: 'none', scale: 'none', rotate: 'none', visibility: 'visible', opacity: '1', position: 'absolute', margin: '0' },
+        cacheBust: false,
+      });
+      return { canvas, k, pad };
+    } catch {
+      return null;
+    }
+  })();
+  cache.set(node, { key, p });
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+
+/** Position of a node's box in its slide's coordinates (sum of offsets up to `.slide`). */
+function slideOffset(node: HTMLElement) {
+  let x = 0, y = 0;
+  for (let n: HTMLElement | null = node; n && !n.classList.contains('slide'); n = n.offsetParent as HTMLElement | null) { x += n.offsetLeft; y += n.offsetTop; }
+  return { x, y };
 }
 
 /**
- * Run a Genie build on a rendered element. Returns its animations (finish() jumps to the end).
- * The strips stay until the animations are cancelled, which the player does once the
- * element's final visibility has been committed, so nothing flashes.
+ * Run a Genie build. Returns the timing animation (finish() jumps to the end), or null when the
+ * object can't be captured (rotated, media...), in which case the caller uses a fallback effect.
  */
-export function runGenie(node: HTMLElement, a: Build, el: SlideElement, W: number, H: number, opacity: number, delay: number, duration: number): Animation[] | null {
-  if (node.querySelector('video, audio, iframe')) return null; // media isn't cloned: use the fallback effect
+export function runGenie(node: HTMLElement, a: Build, el: SlideElement, W: number, H: number, opacity: number, delay: number, duration: number): Animation | null {
+  if (!capturable(node, el)) return null;
+  const raster = prepareGenie(node, el);
   const minimize = a.kind === 'exit';
   const dir = a.direction || 'down';
   const at = a.dockAt ?? 0.5;
+  const { x: ex, y: ey } = slideOffset(node);
   const w = el.w, h = el.h;
-  const vertical = dir === 'down' || dir === 'up';  // strips are horizontal bands when the Dock is above/below
-  // Dock point in slide coords, then in the object's along/across frame.
+  const vertical = dir === 'down' || dir === 'up';
+  const sign = dir === 'down' || dir === 'right' ? 1 : -1;
   const dx = vertical ? at * W : dir === 'right' ? W : 0;
   const dy = vertical ? (dir === 'down' ? H : 0) : at * H;
   const len = vertical ? h : w, wid = vertical ? w : h;
-  const dockAlong = dir === 'down' ? dy - el.y : dir === 'up' ? el.y + h - dy : dir === 'right' ? dx - el.x : el.x + w - dx;
-  const dockAcross = vertical ? dx - el.x : dy - el.y;
-  const dockWidth = Math.max(18, wid * 0.08);
-  const sign = dir === 'down' || dir === 'right' ? 1 : -1;
+  const dockAlong = dir === 'down' ? dy - ey : dir === 'up' ? ey + h - dy : dir === 'right' ? dx - ex : ex + w - dx;
+  const g: Geo = {
+    len, wid, dockAlong, dockAcross: vertical ? dx - ex : dy - ey,
+    dockWidth: Math.max(18, wid * 0.08), travel: Math.max(dockAlong, len * 0.2),
+  };
 
-  const N = Math.max(20, Math.min(72, Math.round(len / 8)));
-  const K = 28; // keyframes per strip
-  const kids = [...node.childNodes];
-  const host = document.createElement('div');
-  host.className = 'genie-host';
-  const anims: Animation[] = [];
-  for (let i = 0; i < N; i++) {
-    // band i in along units, measured from the far side (index 0 = farthest from the Dock)
-    const b0 = (i / N) * len, b1 = ((i + 1) / N) * len;
-    const strip = document.createElement('div');
-    strip.className = 'genie-strip';
-    const ov = 0.6; // overlap to hide seams
-    const s0 = Math.max(0, b0 - ov), s1 = Math.min(len, b1 + ov);
-    // clip in real (x, y) element coords
-    const inset = vertical
-      ? (dir === 'down' ? `inset(${s0}px 0 ${len - s1}px 0)` : `inset(${len - s1}px 0 ${s0}px 0)`)
-      : (dir === 'right' ? `inset(0 ${len - s1}px 0 ${s0}px)` : `inset(0 ${s0}px 0 ${len - s1}px)`);
-    strip.style.clipPath = inset;
-    for (const k of kids) {
-      const c = k.cloneNode(true);
-      if (c instanceof Element) { c.removeAttribute('data-el'); c.querySelectorAll('[data-el]').forEach((n) => n.removeAttribute('data-el')); }
-      strip.append(c);
+  // Canvas covering the object and the path to the Dock, in the node's parent coordinates.
+  const pad = padOf(el);
+  const bx0 = Math.min(ex - pad, dx), by0 = Math.min(ey - pad, dy);
+  const bx1 = Math.max(ex + w + pad, dx), by1 = Math.max(ey + h + pad, dy);
+  const parentOff = { x: ex - node.offsetLeft, y: ey - node.offsetTop };
+  const cv = document.createElement('canvas');
+  cv.className = 'genie-canvas';
+  Object.assign(cv.style, { left: `${bx0 - parentOff.x}px`, top: `${by0 - parentOff.y}px`, width: `${bx1 - bx0}px`, height: `${by1 - by0}px` });
+  node.after(cv);
+  const ctx = cv.getContext('2d')!;
+  let R: Raster | null = null;
+
+  const anim = cv.animate([{ opacity }, { opacity }], { duration: Math.max(1, duration), delay, fill: 'both', easing: 'linear' });
+
+  const draw = (p: number) => {
+    if (!R) return;
+    const { canvas: img, k } = R;
+    const cw = Math.round((bx1 - bx0) * k), ch = Math.round((by1 - by0) * k);
+    if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+    ctx.clearRect(0, 0, cw, ch);
+    const t = minimize ? p : 1 - p;
+    if (t >= 1) return;
+    const n = vertical ? img.height : img.width;         // device rows/columns of the capture
+    const across = vertical ? img.width : img.height;
+    for (let j = 0; j < n; j++) {
+      const local = (j + 0.5) / k - pad;                   // slide px from the object's top/left
+      const along = sign > 0 ? local : len - local;
+      const f = funnel(t, along, g);
+      if (f.pos > g.dockAlong) continue;                   // this row has poured into the Dock
+      const s = (f.q1 - f.q0) / g.wid;
+      if (s <= 0.0005) continue;
+      const q0 = f.q0 - pad * s;                           // include the shadow margin
+      const size = (g.wid + pad * 2) * s;
+      const shift = sign * f.a;
+      if (vertical) {
+        const y = (ey + local + shift - by0) * k - 0.5;
+        ctx.drawImage(img, 0, j, across, 1, (ex + q0 - bx0) * k, y, size * k, 1.02);
+      } else {
+        const x = (ex + local + shift - bx0) * k - 0.5;
+        ctx.drawImage(img, j, 0, 1, across, x, (ey + q0 - by0) * k, 1.02, size * k);
+      }
     }
-    const vc = (b0 + b1) / 2 / len;
-    // Band edges and center in the object's real coordinate along the strip axis
-    // (y for horizontal bands, x for vertical ones); "down"/"right" run with it, "up"/"left" against.
-    const real = (alongPos: number) => (sign > 0 ? alongPos : len - alongPos);
-    const r0 = real(b0), r1 = real(b1), rc = (r0 + r1) / 2;
-    const frames: Keyframe[] = [];
-    for (let k = 0; k <= K; k++) {
-      const p = k / K;
-      const t = minimize ? p : 1 - p;
-      const f = stripAt(t, vc, len, wid, dockAlong, dockAcross, dockWidth);
-      const e0 = stripAt(t, b0 / len, len, wid, dockAlong, dockAcross, dockWidth);
-      const e1 = stripAt(t, b1 / len, len, wid, dockAlong, dockAcross, dockWidth);
-      const s = Math.max(0.0001, (f.q1 - f.q0) / wid);
-      // Shear so the band's center line follows the funnel: each strip becomes a slanted
-      // parallelogram instead of a rectangle, which removes the stair-steps on the curved edges.
-      const shear = ((e1.q0 + e1.q1) - (e0.q0 + e0.q1)) / 2 / (r1 - r0 || 1);
-      const off = f.q0 - shear * rc;
-      const transform = vertical
-        ? `matrix(${s}, 0, ${shear}, 1, ${off}, ${sign * f.a})`
-        : `matrix(1, ${shear}, 0, ${s}, ${sign * f.a}, ${off})`;
-      frames.push({ transform, opacity: f.vis * opacity, offset: p });
-    }
-    host.append(strip);
-    anims.push(strip.animate(frames, { duration: Math.max(1, duration), delay, fill: 'both', easing: 'linear' }));
-  }
-  // Hide the real content while the strips stand in for it.
-  const saved = kids.map((k) => (k instanceof HTMLElement || k instanceof SVGElement ? [k, k.style.visibility] as const : null));
-  saved.forEach((s) => { if (s) s[0].style.visibility = 'hidden'; });
-  node.append(host);
-  let done = false;
-  const restore = () => {
+  };
+
+  node.classList.add('genie-hidden');
+  let raf = 0, done = false, last = -1;
+  const loop = () => {
+    const ct = Number(anim.currentTime) || 0;
+    const p = clamp01((ct - delay) / Math.max(1, duration));
+    if (p !== last && R) { draw(p); last = p; }
+    if (anim.playState === 'running' || anim.playState === 'paused') raf = requestAnimationFrame(loop);
+  };
+  raster.then((r) => {
+    if (done) return;
+    if (!r) { cleanup(); return; } // capture failed: show the object as is
+    R = r;
+    last = -1;
+    loop();
+  });
+  raf = requestAnimationFrame(loop);
+
+  const cleanup = () => {
     if (done) return;
     done = true;
-    host.remove();
-    saved.forEach((s) => { if (s) s[0].style.visibility = s[1]; });
+    cancelAnimationFrame(raf);
+    cv.remove();
+    node.classList.remove('genie-hidden');
   };
-  // Restore when the player cancels (after it has committed the final shown/hidden state).
-  anims[0].addEventListener('cancel', restore);
-  // Entrance: the end frame is the untouched object, so restoring at the end is seamless.
-  if (!minimize) anims[0].addEventListener('finish', () => requestAnimationFrame(restore));
-  return anims;
+  anim.addEventListener('finish', () => {
+    draw(1);
+    // Restore: maximize ends on the untouched object; minimize waits until the player hides it.
+    if (!minimize) requestAnimationFrame(cleanup);
+  });
+  anim.addEventListener('cancel', cleanup);
+  return anim;
 }
