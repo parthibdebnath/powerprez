@@ -150,6 +150,32 @@ function lcsLen<T>(a: T[], b: T[], weight: (x: T) => number): number {
   return prev[0];
 }
 
+/** Letters shared as runs of at least `minRun`: take the longest common stretch, then recurse on
+ *  what's left on either side of it (Ratcliff/Obershelp, as in Python's difflib). */
+function sharedRuns(a: string[], b: string[], minRun: number): number {
+  const longest = (a0: number, a1: number, b0: number, b1: number): [number, number, number] => {
+    let best = 0, bi = a0, bj = b0;
+    let prev = new Uint16Array(b1 - b0 + 1), cur = new Uint16Array(b1 - b0 + 1);
+    for (let i = a0; i < a1; i++) {
+      for (let j = b0; j < b1; j++) {
+        const k = j - b0 + 1;
+        cur[k] = a[i] === b[j] ? prev[k - 1] + 1 : 0;
+        if (cur[k] > best) { best = cur[k]; bi = i - best + 1; bj = j - best + 1; }
+      }
+      [prev, cur] = [cur, prev];
+      cur.fill(0);
+    }
+    return [bi, bj, best];
+  };
+  const go = (a0: number, a1: number, b0: number, b1: number): number => {
+    if (a1 - a0 < minRun || b1 - b0 < minRun) return 0;
+    const [i, j, len] = longest(a0, a1, b0, b1);
+    if (len < minRun) return 0;
+    return len + go(a0, i, b0, j) + go(i + len, a1, j + len, b1);
+  };
+  return go(0, a.length, 0, b.length);
+}
+
 function editDistance(a: string[], b: string[]): number {
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -172,9 +198,15 @@ export function textOverlap(a: string, b: string, unit?: 'words' | 'characters')
   const shortW = Math.min(len(wa), len(wb));
   const byWords = shortW && wa.length * wb.length <= 40000 ? lcsLen(wa, wb, (x) => x.length) / shortW : 0;
   if (unit === 'words') return byWords;
-  // Characters: edit distance relative to the longer text, so only genuine small edits score high.
+  // Characters: the better of
+  //  - edit distance relative to the longer text (small edits: "2025" → "2026", typo fixes), and
+  //  - how much of the shorter text survives as shared runs of 3+ letters ("wordone" → "wordonewordtwo").
+  //    Runs, not scattered letters, so "apples" vs "quantum physics" stays low.
   const ca = [...a], cb = [...b];
-  const longC = Math.max(ca.length, cb.length);
-  const byChars = longC && ca.length * cb.length <= 160000 ? 1 - editDistance(ca, cb) / longC : 0;
+  const longC = Math.max(ca.length, cb.length), shortC = Math.min(ca.length, cb.length);
+  const small = ca.length * cb.length <= 160000;
+  const editSim = longC && small ? 1 - editDistance(ca, cb) / longC : 0;
+  const runSim = shortC && small ? sharedRuns(ca, cb, Math.min(3, shortC)) / shortC : 0;
+  const byChars = Math.max(editSim, runSim);
   return unit === 'characters' ? byChars : Math.max(byWords, byChars);
 }

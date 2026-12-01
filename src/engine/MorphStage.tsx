@@ -141,20 +141,32 @@ function measureTokens(root: HTMLElement, elId: string, mode: MorphMode, W: numb
   return out;
 }
 
+/** In-order token alignment: longest common run first, then recurse on both sides
+ *  (Ratcliff/Obershelp). Keeps "wordone" together inside "newwordone", unlike a plain LCS
+ *  that may grab a stray matching letter. */
 function lcsPairs(a: Token[], b: Token[]): [number, number][] {
   const n = a.length, m = b.length;
   if (!n || !m || n * m > 300000) return [];
-  const dp = new Uint16Array((n + 1) * (m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
-    dp[i * (m + 1) + j] = a[i].text === b[j].text ? dp[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(dp[(i + 1) * (m + 1) + j], dp[i * (m + 1) + j + 1]);
-  }
   const res: [number, number][] = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (a[i].text === b[j].text) { res.push([i, j]); i++; j++; }
-    else if (dp[(i + 1) * (m + 1) + j] >= dp[i * (m + 1) + j + 1]) i++;
-    else j++;
-  }
+  const go = (a0: number, a1: number, b0: number, b1: number) => {
+    if (a0 >= a1 || b0 >= b1) return;
+    let best = 0, bi = 0, bj = 0;
+    let prev = new Uint16Array(b1 - b0 + 1), cur = new Uint16Array(b1 - b0 + 1);
+    for (let i = a0; i < a1; i++) {
+      for (let j = b0; j < b1; j++) {
+        const k = j - b0 + 1;
+        cur[k] = a[i].text === b[j].text ? prev[k - 1] + 1 : 0;
+        if (cur[k] > best) { best = cur[k]; bi = i - best + 1; bj = j - best + 1; }
+      }
+      [prev, cur] = [cur, prev];
+      cur.fill(0);
+    }
+    if (!best) return;
+    go(a0, bi, b0, bj);
+    for (let t = 0; t < best; t++) res.push([bi + t, bj + t]);
+    go(bi + best, a1, bj + best, b1);
+  };
+  go(0, n, 0, m);
   return res;
 }
 

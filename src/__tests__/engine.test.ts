@@ -206,6 +206,9 @@ describe('morph: edited text', () => {
     expect(textOverlap('Q3 revenue 2025', 'Q3 revenue 2026', 'characters')).toBeGreaterThan(0.9);
     expect(textOverlap('apples', 'quantum physics')).toBeLessThan(0.5);
     expect(textOverlap('wordone', 'wordones', 'characters')).toBeGreaterThan(0.8);
+    expect(textOverlap('wordone', 'wordonewordtwo', 'characters')).toBe(1);
+    expect(textOverlap('wordone', 'newwordone', 'characters')).toBe(1);
+    expect(textOverlap('Introduction', 'Budget overview')).toBeLessThan(0.5);
   });
   it('matches separately created text boxes whose text was extended', () => {
     const a = makeText('wordone', { id: 'a1', x: 100 });
