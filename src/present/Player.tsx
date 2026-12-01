@@ -10,6 +10,9 @@ import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
 import { isTyping, runTyping } from '../engine/typing';
 import { isGenie, runGenie, prepareGenie } from '../engine/genie';
+import { isLetters, runLetters } from '../engine/letters';
+import { InteractionController, revealTargets } from '../engine/interactions';
+import { resolveColor } from '../model/util';
 
 // ============================================================================
 // Slideshow player.
@@ -23,12 +26,19 @@ import { isGenie, runGenie, prepareGenie } from '../engine/genie';
 
 export interface PlayerState { index: number; step: number; steps: number; total: number; slideId: string; ended: boolean; screen: 'none' | 'black' | 'white' }
 
+/** Something the viewer did on an object, replayed on mirrors (presenter → audience window). */
+export type PlayerAction =
+  | { type: 'click'; id: string }
+  | { type: 'hover'; id: string; on: boolean };
+
 export interface PlayerControl {
   next(): void;
   prev(): void;
   goto(index: number, step?: number): void;
   getState(): PlayerState;
   setScreen(s: PlayerState['screen']): void;
+  /** Replay a viewer action (from a mirrored player). */
+  act(a: PlayerAction): void;
 }
 
 interface Props {
@@ -38,13 +48,23 @@ interface Props {
   onState?: (s: PlayerState) => void;
   /** Keyboard + click navigation (false for mirrors driven externally). */
   interactive?: boolean;
+  /** Hover / click on objects (links, interactive effects). Defaults to `interactive`. */
+  pointer?: boolean;
+  /** Called when the viewer clicks or hovers an interactive object (to mirror it elsewhere). */
+  onAction?: (a: PlayerAction) => void;
   children?: ReactNode;
   /** Skip transitions + builds. */
   instant?: boolean;
   className?: string;
 }
 
-interface TransitionRun { from: number; to: number; fromHidden: Set<string>; key: number }
+interface Rect { x: number; y: number; w: number; h: number }
+/** Zoom jump: the new slide grows out of `rect` (or, `out`, shrinks back into it on return). */
+interface ZoomSpec { rect: Rect; out: boolean }
+interface TransitionRun { from: number; to: number; fromHidden: Set<string>; toHidden: Set<string>; key: number; zoom?: ZoomSpec }
+/** A link jump, remembered so "Back" (and the end of a branch) can return to it. */
+interface HistEntry { from: number; step: number; to: number; zoom?: Rect }
+const ZOOM_MS = 950;
 
 const EMPTY = new Set<string>();
 
@@ -59,21 +79,34 @@ function whenIdle(fn: () => void): () => void {
   return () => { cancelAnimationFrame(raf); if (h && w.cancelIdleCallback) w.cancelIdleCallback(h); if (t) clearTimeout(t); };
 }
 
-export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, interactive = true, children, instant, className }, ref) {
+export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, interactive = true, pointer, onAction, children, instant, className }, ref) {
   const W = deck.width, H = deck.height, theme = deck.theme;
+  const usePointer = pointer ?? interactive;
+  const N = deck.slides.length;
   const order = useMemo(() => deck.slides.map((s, i) => (s.hidden ? -1 : i)).filter((i) => i >= 0), [deck.slides]);
   const stepsBySlide = useMemo(() => new Map(deck.slides.map((s) => [s.id, buildSteps(s)])), [deck.slides]);
+  // Objects that a Reveal interaction shows stay hidden until then (like a pending build).
+  const ixHidden = useMemo(() => new Map(deck.slides.map((s) => [s.id, revealTargets(s)])), [deck.slides]);
+  const withIx = useCallback((sid: string, set: Set<string>) => {
+    const r = ixHidden.get(sid);
+    if (!r?.size) return set;
+    const h = new Set(set);
+    r.forEach((x) => h.add(x));
+    return h;
+  }, [ixHidden]);
   // Stable "initial" hidden sets so layers don't re-render when roles change.
-  const initHidden = useMemo(() => new Map(deck.slides.map((s) => [s.id, stateAfter(s, stepsBySlide.get(s.id) || [], 0).hidden])), [deck.slides, stepsBySlide]);
+  const initHidden = useMemo(() => new Map(deck.slides.map((s) => [s.id, withIx(s.id, stateAfter(s, stepsBySlide.get(s.id) || [], 0).hidden)])), [deck.slides, stepsBySlide, withIx]);
 
-  const [pos, setPos] = useState(() => Math.max(0, order.indexOf(startIndex) >= 0 ? order.indexOf(startIndex) : 0));
+  // `cur` is a deck index (skipped slides can be visited through links); N = ended.
+  const [cur, setCur] = useState(() => (order.length ? (order.includes(startIndex) ? startIndex : order[0]) : N));
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState<{ step: number; key: number } | null>(null);
   const [trans, setTrans] = useState<TransitionRun | null>(null);
   const [screen, setScreen] = useState<PlayerState['screen']>('none');
-  const ended = pos >= order.length;
+  const [hist, setHist] = useState<HistEntry[]>([]);
+  const ended = cur >= N || !order.length;
 
-  const slideIdx = order[Math.min(pos, order.length - 1)] ?? 0;
+  const slideIdx = ended ? (order[order.length - 1] ?? 0) : cur;
   const slide: Slide | undefined = deck.slides[slideIdx];
   const steps: Step[] = slide ? stepsBySlide.get(slide.id) || [] : [];
 
@@ -139,7 +172,21 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     return cb;
   };
   const runningAnims = useRef<Animation[]>([]);
+  const loopAnims = useRef<{ anim: Animation; step: number; slideId: string }[]>([]);
   const keySeq = useRef(0);
+  const ixCtl = useRef<InteractionController | null>(null);
+  const hovered = useRef(new Set<string>());
+  const accent = resolveColor('@accent1', theme);
+
+  // Slide order helpers (deck indices).
+  const nextOf = useCallback((i: number) => { for (let j = i + 1; j < N; j++) if (!deck.slides[j].hidden) return j; return N; }, [deck.slides, N]);
+  /** Previous stop: the slide before, skipping skipped slides and in-between slides. */
+  const prevStop = useCallback((i: number) => {
+    const before = (k: number) => { let j = k - 1; while (j >= 0 && deck.slides[j].hidden) j--; return j; };
+    let j = before(i);
+    while (j > (order[0] ?? 0) && deck.slides[j].passThrough) j = before(j);
+    return j;
+  }, [deck.slides, order]);
 
   // ---------- Fit ----------
   const [scale, setScale] = useState(1);
@@ -157,15 +204,18 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const baseState = useMemo(() => {
     if (!slide) return { hidden: EMPTY, persist: new Map<string, Persist>() };
     if (step === 0) return { hidden: initHidden.get(slide.id) || EMPTY, persist: new Map<string, Persist>() };
-    return stateAfter(slide, steps, step);
-  }, [slide, steps, step, initHidden]);
+    const st = stateAfter(slide, steps, step);
+    return { hidden: withIx(slide.id, st.hidden), persist: st.persist };
+  }, [slide, steps, step, initHidden, withIx]);
   const hiddenNow = useMemo(() => {
     if (!playing || !slide) return baseState.hidden;
     const after = stateAfter(slide, steps, playing.step + 1);
     const h = new Set(after.hidden);
     for (const it of steps[playing.step].items) if (it.anim.kind === 'exit') h.delete(it.anim.elementId);
-    return h;
-  }, [playing, baseState, slide, steps]);
+    return withIx(slide.id, h);
+  }, [playing, baseState, slide, steps, withIx]);
+  const persistRef = useRef(baseState.persist);
+  persistRef.current = baseState.persist;
 
   const curRoot = () => (slide ? roots.current.get(slide.id) : undefined);
 
@@ -202,7 +252,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       const el = findDeep(slide.elements, anim.elementId);
       if (!node || !el) continue;
       const base = persist.get(el.id) || NO_PERSIST;
-      const spec = effectKeyframes(anim, el, W, H, base);
+      const spec = effectKeyframes(anim, el, W, H, base, accent);
       if (spec.persist) persist.set(el.id, { ...base, ...spec.persist });
       applyPersist(node, base);
       if (isTyping(anim)) {
@@ -212,6 +262,15 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       if (isGenie(anim)) {
         const ga = runGenie(node, anim, el, W, H, base.opacity ?? el.opacity ?? 1, start, duration);
         if (ga) { anims.push(ga); continue; }
+      }
+      if (isLetters(anim)) {
+        const la = runLetters(node, anim, base.opacity ?? el.opacity ?? 1, start, duration);
+        if (la) { anims.push(la); continue; }
+      }
+      if (anim.kind === 'emphasis' && anim.loop) {
+        // Ambient loop: runs until the slide is left and doesn't hold up the next click.
+        loopAnims.current.push({ step: playing.step, slideId: slide.id, anim: node.animate(spec.keyframes, { duration: Math.max(1, anim.duration), delay: start, easing: spec.easing, iterations: Infinity }) });
+        continue;
       }
       anims.push(node.animate(spec.keyframes, {
         duration: Math.max(1, anim.duration), delay: start, fill: 'both', easing: spec.easing,
@@ -229,20 +288,23 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, []);
 
   // ---------- Transitions ----------
-  const startSlide = useCallback((newPos: number, withTransition: boolean, atEnd = false) => {
-    if (newPos < 0) return;
-    if (newPos >= order.length) { setTrans(null); setPos(order.length); setStep(0); return; }
-    const toIdx = order[newPos];
+  const startSlide = useCallback((toIdx: number, withTransition: boolean, toStep: number | 'end' = 0, zoom?: ZoomSpec) => {
+    if (toIdx < 0) return;
+    ixCtl.current?.reset();
+    hovered.current.clear();
+    if (toIdx >= N) { setTrans(null); setCur(N); setStep(0); return; }
     const to = deck.slides[toIdx];
     const toSteps = stepsBySlide.get(to.id) || [];
     const t = to.transition;
-    if (withTransition && !instant && t.type !== 'none' && t.duration > 0 && pos < order.length && slide && slide.id !== to.id) {
-      setTrans({ from: slideIdx, to: toIdx, fromHidden: baseState.hidden, key: ++keySeq.current });
+    const st = toStep === 'end' ? toSteps.length : Math.min(toStep, toSteps.length);
+    if (withTransition && !instant && (zoom || (t.type !== 'none' && t.duration > 0)) && !ended && slide && slide.id !== to.id) {
+      const toHidden = st === 0 ? initHidden.get(to.id) || EMPTY : withIx(to.id, stateAfter(to, toSteps, st).hidden);
+      setTrans({ from: slideIdx, to: toIdx, fromHidden: baseState.hidden, toHidden, key: ++keySeq.current, zoom });
     } else setTrans(null);
-    setPos(newPos);
-    setStep(atEnd ? toSteps.length : 0);
+    setCur(toIdx);
+    setStep(st);
     setPlaying(null);
-  }, [order, deck.slides, stepsBySlide, instant, pos, slide, slideIdx, baseState]);
+  }, [N, deck.slides, stepsBySlide, instant, ended, slide, slideIdx, baseState, initHidden, withIx]);
 
   const endTransition = useCallback(() => setTrans(null), []);
 
@@ -285,9 +347,10 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   useLayoutEffect(() => {
     if (!trans) return;
     const from = deck.slides[trans.from], to = deck.slides[trans.to];
-    if (to.transition.type === 'morph') return;
-    const spec = transitionSpec(to.transition.type, to.transition.direction, to.transition.easing);
-    const opts: KeyframeAnimationOptions = { duration: to.transition.duration, easing: spec.easing, fill: 'both' };
+    if (to.transition.type === 'morph' && !trans.zoom) return;
+    const z = trans.zoom ? zoomFrames(trans.zoom, W, H) : null;
+    const spec = z ?? transitionSpec(to.transition.type, to.transition.direction, to.transition.easing);
+    const opts: KeyframeAnimationOptions = { duration: z ? ZOOM_MS : to.transition.duration, easing: spec.easing, fill: 'both' };
     const list: Animation[] = [];
     const fromEl = roots.current.get(from.id), toEl = roots.current.get(to.id);
     if (spec.out && fromEl) list.push(fromEl.animate(spec.out, opts));
@@ -300,8 +363,10 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, [trans]); // eslint-disable-line
 
   // ---------- Prefetch + morph arming (done in idle time, in separate tasks) ----------
-  const nextPos = pos + 1 < order.length ? pos + 1 : deck.settings.loop ? 0 : -1;
-  const nextSlide = nextPos >= 0 ? deck.slides[order[nextPos]] : null;
+  const histTop = hist[hist.length - 1];
+  const returning = !!slide?.returnAfter && !!histTop && histTop.to === slideIdx;
+  const nextIdx = returning ? histTop.from : nextOf(slideIdx) < N ? nextOf(slideIdx) : deck.settings.loop ? (order[0] ?? -1) : -1;
+  const nextSlide = !ended && nextIdx >= 0 ? deck.slides[nextIdx] : null;
   const [prefetchFor, setPrefetchFor] = useState<string | null>(null);
   useEffect(() => {
     if (trans || !slide) return;
@@ -309,7 +374,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, [slide?.id, trans]); // eslint-disable-line
   const prefetched = !!slide && prefetchFor === slide.id;
   const canArm = !instant && prefetched && !trans && !playing && !ended && !!slide && !!nextSlide && nextSlide.id !== slide.id &&
-    step >= steps.length && nextSlide.transition.type === 'morph' && nextSlide.transition.duration > 0;
+    step >= steps.length && nextSlide.transition.type === 'morph' && nextSlide.transition.duration > 0 && !(returning && histTop.zoom);
   const armKey = canArm ? `${slide!.id}>${nextSlide!.id}` : null;
   const [armed, setArmed] = useState<string | null>(null);
   useEffect(() => {
@@ -319,41 +384,127 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, [armKey]);
 
   // ---------- Navigation ----------
+  /** Return to the slide the last link jump came from (zooming back out if it zoomed in). */
+  const back = useCallback(() => {
+    const h = hist[hist.length - 1];
+    if (!h || h.from >= N) return false;
+    setHist(hist.slice(0, -1));
+    startSlide(h.from, true, h.step, h.zoom ? { rect: h.zoom, out: true } : undefined);
+    return true;
+  }, [hist, N, startSlide]);
+
+  /** Follow a link to another slide (skipped slides included), remembering where we came from. */
+  const jump = useCallback((index: number, zoom?: Rect) => {
+    if (index < 0 || index >= N || index === slideIdx || ended) return;
+    setHist([...hist.slice(-49), { from: slideIdx, step, to: index, zoom }]);
+    startSlide(index, true, 0, zoom ? { rect: zoom, out: false } : undefined);
+  }, [N, slideIdx, ended, hist, step, startSlide]);
+
   const next = useCallback(() => {
     if (screen !== 'none') { setScreen('none'); return; }
-    if (trans) { skipRunning(); if (deck.slides[trans.to].transition.type === 'morph') setTrans(null); return; }
+    if (trans) { skipRunning(); if (deck.slides[trans.to].transition.type === 'morph' && !trans.zoom) setTrans(null); return; }
     if (playing) { skipRunning(); return; }
     if (ended) { onExit?.(); return; }
     if (step < steps.length) { setPlaying({ step, key: ++keySeq.current }); return; }
-    if (pos + 1 >= order.length && deck.settings.loop) { startSlide(0, true); return; }
-    startSlide(pos + 1, true);
-  }, [screen, trans, playing, ended, step, steps.length, pos, order.length, deck, startSlide, skipRunning, onExit]);
+    if (returning && back()) return; // end of a branch
+    const nx = nextOf(slideIdx);
+    if (nx >= N && deck.settings.loop && order.length) { startSlide(order[0], true); return; }
+    startSlide(nx, true);
+  }, [screen, trans, playing, ended, step, steps.length, slideIdx, N, nextOf, order, deck, startSlide, skipRunning, onExit, returning, back]);
 
   const prev = useCallback(() => {
     if (screen !== 'none') { setScreen('none'); return; }
     if (trans) { skipRunning(); setTrans(null); return; }
     if (playing) { skipRunning(); return; }
-    if (ended) { let p = order.length - 1; while (p > 0 && deck.slides[order[p]].passThrough) p--; startSlide(p, false, true); return; }
+    if (ended) { const p = prevStop(N); if (p >= 0) startSlide(p, false, 'end'); return; }
     const firstClick = steps[0]?.auto ? 1 : 0;
     if (step > firstClick && !slide?.passThrough) { setStep(step - 1); return; }
-    let p = pos - 1;
-    while (p > 0 && deck.slides[order[p]].passThrough) p--; // in-between slides aren't stops
-    if (p >= 0) startSlide(p, false, true);
-  }, [screen, trans, playing, ended, steps, step, pos, order, deck.slides, slide, startSlide, skipRunning]);
+    // On a slide reached through a link, going back returns along the link.
+    if (histTop && histTop.to === slideIdx && back()) return;
+    const p = prevStop(slideIdx);
+    if (p >= 0) startSlide(p, false, 'end');
+  }, [screen, trans, playing, ended, steps, step, slideIdx, N, prevStop, slide, startSlide, skipRunning, histTop, back]);
 
   const goto = useCallback((index: number, st = 0) => {
-    const p = order.indexOf(index);
-    if (p < 0) return;
+    if (index < 0 || index >= N) return;
+    ixCtl.current?.reset();
+    hovered.current.clear();
     setTrans(null); setPlaying(null);
-    setPos(p);
+    setCur(index);
     setStep(Math.min(st, (stepsBySlide.get(deck.slides[index].id) || []).length));
-  }, [order, stepsBySlide, deck.slides]);
+  }, [N, stepsBySlide, deck.slides]);
+
+  // ---------- Interactive objects ----------
+  useLayoutEffect(() => {
+    if (!slide || trans || ended) return;
+    const root = roots.current.get(slide.id);
+    if (!root) return;
+    const ctl = new InteractionController(root, slide, theme, W, H, (id) => persistRef.current.get(id) || NO_PERSIST);
+    if (ctl.empty) return;
+    ixCtl.current = ctl;
+    return () => { ctl.reset(); if (ixCtl.current === ctl) ixCtl.current = null; hovered.current.clear(); };
+  }, [slide, trans, ended, theme, W, H]);
+
+  /** Where an object is on the slide (slide px), as drawn right now. */
+  const rectOf = (id: string): Rect | undefined => {
+    const root = curRoot();
+    const node = root?.querySelector<HTMLElement>(`[data-el="${CSS.escape(id)}"]`);
+    if (!root || !node) return undefined;
+    const rr = root.getBoundingClientRect(), nr = node.getBoundingClientRect();
+    const k = rr.width / W || 1;
+    return { x: (nr.left - rr.left) / k, y: (nr.top - rr.top) / k, w: nr.width / k, h: nr.height / k };
+  };
+
+  /** Click on an object: play its click reactions, then follow its link (if any). */
+  const activate = (id: string, remote: boolean) => {
+    if (!slide) return;
+    const el = findDeep(slide.elements, id);
+    if (!el) return;
+    const ctl = ixCtl.current;
+    const reacted = !!ctl?.click(id);
+    const l = el.link;
+    if (!l) return;
+    const go = () => api.current.follow(l, id, remote);
+    if (reacted && l.kind !== 'url') setTimeout(go, Math.min(450, ctl!.clickDuration(id)));
+    else go();
+  };
+
+  const follow = (l: NonNullable<SlideElement['link']>, id: string, remote: boolean) => {
+    switch (l.kind) {
+      case 'url': if (!remote) window.open(l.url, '_blank', 'noopener'); return;
+      case 'slide': { const i = deck.slides.findIndex((s) => s.id === l.slideId); if (i >= 0) jump(i, l.zoom ? rectOf(id) : undefined); return; }
+      case 'back': if (!back()) prev(); return;
+      case 'next': return next();
+      case 'prev': return prev();
+      case 'first': if (order.length) jump(order[0]); return;
+      case 'last': if (order.length) jump(order[order.length - 1]); return;
+      case 'end': if (!remote) onExit?.(); return;
+    }
+  };
+  const api = useRef({ follow });
+  api.current.follow = follow;
+
+  const act = (a: PlayerAction) => {
+    if (a.type === 'click') activate(a.id, true);
+    else { ixCtl.current?.hover(a.id, a.on); if (a.on) hovered.current.add(a.id); else hovered.current.delete(a.id); }
+  };
+  const actRef = useRef(act);
+  actRef.current = act;
 
   const stateObj: PlayerState = { index: slideIdx, step, steps: steps.length, total: deck.slides.length, slideId: slide?.id ?? '', ended, screen };
   const stateRef = useRef(stateObj);
   stateRef.current = stateObj;
-  useImperativeHandle(ref, () => ({ next, prev, goto, getState: () => stateRef.current, setScreen }), [next, prev, goto]);
+  useImperativeHandle(ref, () => ({ next, prev, goto, getState: () => stateRef.current, setScreen, act: (a) => actRef.current(a) }), [next, prev, goto]);
   useEffect(() => { onState?.(stateObj); }, [slideIdx, step, ended, screen, steps.length]); // eslint-disable-line
+
+  // Ambient loops stop when their slide is left or their build is stepped back over.
+  useEffect(() => {
+    loopAnims.current = loopAnims.current.filter((l) => {
+      if (trans || ended || l.slideId !== slide?.id || l.step >= step + (playing ? 1 : 0)) { l.anim.cancel(); return false; }
+      return true;
+    });
+  }, [slideIdx, step, trans, ended, playing]);
+  useEffect(() => () => { loopAnims.current.forEach((l) => l.anim.cancel()); loopAnims.current = []; }, []);
 
   // ---------- Auto advance ----------
   useEffect(() => {
@@ -404,28 +555,37 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, [slideIdx, trans, step]); // eslint-disable-line
 
   // ---------- Pointer ----------
+  /** Objects under this DOM node on the current slide, innermost first (then enclosing groups). */
+  const chainAt = (t: EventTarget | null): string[] => {
+    const root = curRoot();
+    const out: string[] = [];
+    if (!root || !(t instanceof Element) || !root.contains(t)) return out;
+    let n = t.closest<HTMLElement>('[data-el]');
+    while (n && root.contains(n)) { out.push(n.dataset.el!); n = n.parentElement?.closest<HTMLElement>('[data-el]') ?? null; }
+    return out;
+  };
+
   const onClick = (e: React.MouseEvent) => {
-    if (!interactive) return;
     const t = e.target as HTMLElement;
     if (t.closest('video, audio, iframe, a, .player-controls')) return;
-    let host = t.closest<HTMLElement>('[data-el]');
-    // innermost object with a link wins; otherwise its enclosing group's link
-    while (host && slide && !findDeep(slide.elements, host.dataset.el!)?.link) host = host.parentElement?.closest<HTMLElement>('[data-el]') ?? null;
-    if (host && slide) {
-      const el = findDeep(slide.elements, host.dataset.el!);
-      const l = el?.link;
-      if (l) {
-        if (l.kind === 'url') { window.open(l.url, '_blank', 'noopener'); return; }
-        if (l.kind === 'slide') { const i = deck.slides.findIndex((s) => s.id === l.slideId); if (i >= 0) goto(i); return; }
-        if (l.kind === 'next') return next();
-        if (l.kind === 'prev') return prev();
-        if (l.kind === 'first') return goto(order[0]);
-        if (l.kind === 'last') return goto(order[order.length - 1]);
-        if (l.kind === 'end') return onExit?.();
-      }
+    if (usePointer && slide && !trans && !ended) {
+      // innermost object with a link or click reaction wins; otherwise its enclosing group's
+      const id = chainAt(t).find((x) => { const el = findDeep(slide.elements, x); return !!el && (!!el.link || !!ixCtl.current?.hasClick(x)); });
+      if (id) { e.stopPropagation(); activate(id, false); onAction?.({ type: 'click', id }); return; }
     }
-    next();
+    if (interactive) next();
   };
+
+  const setHover = (ids: string[]) => {
+    const ctl = ixCtl.current;
+    if (!ctl) return;
+    const want = new Set(ids.filter((id) => ctl.hasHover(id)));
+    for (const id of [...hovered.current]) if (!want.has(id)) { hovered.current.delete(id); ctl.hover(id, false); onAction?.({ type: 'hover', id, on: false }); }
+    for (const id of want) if (!hovered.current.has(id)) { hovered.current.add(id); ctl.hover(id, true); onAction?.({ type: 'hover', id, on: true }); }
+  };
+  const onPointerOver = (e: React.PointerEvent) => { if (usePointer && !trans && e.pointerType !== 'touch') setHover(chainAt(e.target)); };
+  const onPointerLeave = () => { if (usePointer) setHover([]); };
+  const onPointerMove = (e: React.PointerEvent) => { if (usePointer && e.pointerType !== 'touch') ixCtl.current?.move(e.clientX, e.clientY); };
   const onContext = (e: React.MouseEvent) => { if (interactive) { e.preventDefault(); prev(); } };
 
   // ---------- Render ----------
@@ -442,14 +602,15 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   if (!ended && trans) {
     const from = deck.slides[trans.from], to = deck.slides[trans.to];
     const t = to.transition;
-    spec = t.type === 'morph' ? null : transitionSpec(t.type, t.direction, t.easing);
+    const isMorph = t.type === 'morph' && !trans.zoom;
+    spec = trans.zoom ? zoomFrames(trans.zoom, W, H) : isMorph ? null : transitionSpec(t.type, t.direction, t.easing);
     layers.push({ s: from, hidden: trans.fromHidden, z: spec?.inBelow ? 2 : 1, visible: true });
-    layers.push({ s: to, hidden: initHidden.get(to.id) || EMPTY, z: spec?.inBelow ? 1 : 2, visible: t.type !== 'morph' });
-    if (t.type === 'morph') {
+    layers.push({ s: to, hidden: trans.toHidden, z: spec?.inBelow ? 1 : 2, visible: !isMorph });
+    if (isMorph) {
       morph = (
         <MorphLayer key={`m:${from.id}>${to.id}`} from={from} to={to} deck={deck} running
           fromRoot={() => roots.current.get(from.id) || null} toRoot={() => roots.current.get(to.id) || null}
-          fromHidden={trans.fromHidden} toHidden={initHidden.get(to.id) || EMPTY} onDone={endTransition}
+          fromHidden={trans.fromHidden} toHidden={trans.toHidden} onDone={endTransition}
           fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={gifMaps.current.get(to.id) ?? null} />
       );
     }
@@ -467,7 +628,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }
 
   return (
-    <div ref={rootRef} className={'player ' + (className || '')} onClick={onClick} onContextMenu={onContext}>
+    <div ref={rootRef} className={'player ' + (usePointer ? 'player-live ' : '') + (className || '')} onClick={onClick} onContextMenu={onContext}
+      onPointerOver={onPointerOver} onPointerLeave={onPointerLeave} onPointerMove={onPointerMove}>
       <div className="player-stage" style={stageStyle}>
         {spec?.black && <div className="player-black" />}
         <div className="player-3d" style={spec?.perspective ? { perspective: W * 1.6 } : undefined}>
@@ -487,6 +649,29 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     </div>
   );
 });
+
+/** Layer keyframes for a zoom jump into (or back out of) an object's rectangle. */
+function zoomFrames(z: ZoomSpec, W: number, H: number): ReturnType<typeof transitionSpec> {
+  const r = z.rect;
+  const s = Math.max(0.03, Math.min(1, Math.min(r.w / W, r.h / H)));
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  const k = Math.min(10, 1 / s);
+  const o = { transformOrigin: '0 0' };
+  const small = { ...o, translate: `${cx - (W * s) / 2}px ${cy - (H * s) / 2}px`, scale: `${s}` };
+  const full = { ...o, translate: '0px 0px', scale: '1' };
+  const big = { ...o, translate: `${W / 2 - cx * k}px ${H / 2 - cy * k}px`, scale: `${k}` };
+  const easing = 'cubic-bezier(0.65, 0, 0.25, 1)';
+  if (!z.out) return {
+    easing, black: true,
+    out: [{ ...full, opacity: 1 }, { opacity: 1, offset: 0.3 }, { ...big, opacity: 0 }],
+    in: [{ ...small, opacity: 0, borderRadius: '24px' }, { opacity: 1, offset: 0.35 }, { ...full, opacity: 1, borderRadius: '0px' }],
+  };
+  return {
+    easing, black: true, inBelow: true,
+    out: [{ ...full, opacity: 1, borderRadius: '0px' }, { opacity: 1, offset: 0.65 }, { ...small, opacity: 0, borderRadius: '24px' }],
+    in: [{ ...big, opacity: 0 }, { opacity: 1, offset: 0.7 }, { ...full, opacity: 1 }],
+  };
+}
 
 const MorphLayer = memo(function MorphLayer({ from, to, deck, running, fromRoot, toRoot, fromHidden, toHidden, onDone, fromGifs, toGifs }: {
   fromGifs: Map<string, string> | null; toGifs: Map<string, string> | null;

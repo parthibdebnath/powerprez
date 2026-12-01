@@ -25,6 +25,18 @@ describe('sanitizer (security boundary for published decks)', () => {
     sanitizeDeck(d);
     expect(JSON.stringify(d)).not.toMatch(/script|javascript/);
   });
+  it('keeps only well-formed interaction values (they reach CSS)', () => {
+    const d = { slides: [{ elements: [{ interactions: [
+      { id: 'a', trigger: 'hover', effect: 'glow', duration: 300, amount: '1px) url(//evil', color: 'red) url(//evil' },
+      { id: 'b', trigger: 'nope', effect: 'x;y', duration: 1e9, dx: 40, color: '#ff0000' },
+    ] }] }] };
+    sanitizeDeck(d);
+    const [a, b] = d.slides[0].elements[0].interactions as Record<string, unknown>[];
+    expect(JSON.stringify(d)).not.toMatch(/url|evil/);
+    expect(a.amount).toBeUndefined();
+    expect(a.color).toBeUndefined();
+    expect(b).toMatchObject({ trigger: 'hover', effect: 'lift', duration: 60000, dx: 40, color: '#ff0000' });
+  });
   it('wraps loose text in paragraphs', () => {
     expect(sanitizeHtml('plain text')).toBe('<p>plain text</p>');
     expect(sanitizeHtml('')).toBe('<p><br></p>');

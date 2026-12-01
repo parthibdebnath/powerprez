@@ -16,13 +16,25 @@ export const ENTRANCE_EFFECTS: { id: string; label: string; dir?: boolean }[] = 
   { id: 'growTurn', label: 'Grow & Turn' }, { id: 'wipe', label: 'Wipe', dir: true }, { id: 'split', label: 'Split', dir: true },
   { id: 'wheel', label: 'Circle' }, { id: 'pop', label: 'Pop' }, { id: 'bounce', label: 'Bounce' },
   { id: 'drop', label: 'Drop' }, { id: 'spinIn', label: 'Spin In' }, { id: 'blur', label: 'Blur' }, { id: 'typewriter', label: 'Typing' }, { id: 'genie', label: 'Genie (Maximize)', dir: true },
+  { id: 'flipIn', label: 'Flip In (3D)', dir: true }, { id: 'unfold', label: 'Unfold (3D)' }, { id: 'focusIn', label: 'Focus In' },
+  { id: 'glitchIn', label: 'Glitch' }, { id: 'lightSpeedIn', label: 'Light Speed', dir: true }, { id: 'rollIn', label: 'Roll In', dir: true },
+  { id: 'backIn', label: 'Swoop In', dir: true }, { id: 'elastic', label: 'Elastic' }, { id: 'flickerIn', label: 'Neon Flicker' },
+  { id: 'diamond', label: 'Diamond' }, { id: 'stretch', label: 'Stretch', dir: true },
+  { id: 'lettersRise', label: 'Letters Rise' }, { id: 'lettersDrop', label: 'Letters Drop' }, { id: 'lettersBlur', label: 'Letters Focus' },
+  { id: 'lettersAssemble', label: 'Letters Assemble' }, { id: 'wordsRise', label: 'Words Rise' },
 ];
+/** Effects that animate each letter (or word) of an object's text separately. */
+export const LETTER_EFFECTS = new Set(['lettersRise', 'lettersDrop', 'lettersBlur', 'lettersAssemble', 'wordsRise', 'lettersOut', 'wordsOut']);
 export const EXIT_EFFECTS: { id: string; label: string; dir?: boolean }[] = [
   { id: 'disappear', label: 'Disappear' }, { id: 'fadeOut', label: 'Fade Out' }, { id: 'flyOut', label: 'Fly Out', dir: true },
   { id: 'floatOut', label: 'Float Out', dir: true }, { id: 'sink', label: 'Sink Down' }, { id: 'zoomOut', label: 'Zoom Out' },
   { id: 'shrinkTurn', label: 'Shrink & Turn' }, { id: 'wipeOut', label: 'Wipe', dir: true }, { id: 'splitOut', label: 'Split', dir: true },
   { id: 'wheelOut', label: 'Circle' }, { id: 'popOut', label: 'Pop' }, { id: 'spinOut', label: 'Spin Out' }, { id: 'blurOut', label: 'Blur' },
   { id: 'genieOut', label: 'Genie (Minimize)', dir: true },
+  { id: 'flipOut', label: 'Flip Out (3D)', dir: true }, { id: 'focusOut', label: 'Focus Out' }, { id: 'glitchOut', label: 'Glitch' },
+  { id: 'lightSpeedOut', label: 'Light Speed', dir: true }, { id: 'rollOut', label: 'Roll Out', dir: true }, { id: 'backOut', label: 'Swoop Out', dir: true },
+  { id: 'flickerOut', label: 'Neon Flicker' }, { id: 'hinge', label: 'Hinge & Fall' }, { id: 'collapse', label: 'Collapse' },
+  { id: 'lettersOut', label: 'Letters Fall' }, { id: 'wordsOut', label: 'Words Scatter' },
 ];
 export const EMPHASIS_EFFECTS: { id: string; label: string; amount?: { label: string; def: number; min: number; max: number; step: number } }[] = [
   { id: 'pulse', label: 'Pulse' }, { id: 'spin', label: 'Spin', amount: { label: 'Degrees', def: 360, min: -1440, max: 1440, step: 15 } },
@@ -30,7 +42,43 @@ export const EMPHASIS_EFFECTS: { id: string; label: string; amount?: { label: st
   { id: 'teeter', label: 'Teeter' }, { id: 'shake', label: 'Shake' }, { id: 'jiggle', label: 'Jiggle' }, { id: 'bounceEmph', label: 'Bounce' },
   { id: 'flash', label: 'Flash' }, { id: 'colorPulse', label: 'Brighten' },
   { id: 'transparency', label: 'Transparency', amount: { label: 'Opacity', def: 0.4, min: 0, max: 1, step: 0.05 } },
+  { id: 'heartbeat', label: 'Heartbeat' }, { id: 'rubberBand', label: 'Rubber Band' }, { id: 'tada', label: 'Tada' },
+  { id: 'wobble', label: 'Wobble' }, { id: 'swing', label: 'Swing' }, { id: 'headShake', label: 'Head Shake' },
+  { id: 'glow', label: 'Glow' }, { id: 'glitch', label: 'Glitch' }, { id: 'float', label: 'Float', amount: { label: 'Height', def: 18, min: 2, max: 400, step: 2 } },
+  { id: 'breathe', label: 'Breathe' }, { id: 'flip3d', label: 'Flip (3D)' }, { id: 'blink', label: 'Blink' }, { id: 'hueShift', label: 'Color Cycle' },
 ];
+
+/** Element's own rotation/flip (it lives in `transform`, so 3D effects must repeat it). */
+export function ownTransform(el: Pick<SlideElement, 'rot' | 'flipH' | 'flipV'>): string {
+  const p: string[] = [];
+  if (el.rot) p.push(`rotate(${el.rot}deg)`);
+  if (el.flipH || el.flipV) p.push(`scale(${el.flipH ? -1 : 1},${el.flipV ? -1 : 1})`);
+  return p.join(' ');
+}
+
+const RGB_SPLIT = (px: number) => px === 0 ? 'none' : `drop-shadow(${px}px 0 0 rgba(255,0,90,.75)) drop-shadow(${-px}px 0 0 rgba(0,229,255,.75))`;
+/** Hard-cut glitch frames: horizontal slices jump around with a red/cyan split. */
+function glitchFrames(op: number, T: (x: number, y: number) => string, mode: 'in' | 'out' | 'emph'): Keyframe[] {
+  const cut = { easing: 'steps(1, end)' };
+  const slices: [number, string, number, number][] = [
+    [0.08, 'inset(10% 0 62% 0)', -24, 7], [0.18, 'inset(48% 0 22% 0)', 18, 6], [0.28, 'inset(0 0 78% 0)', -10, 5],
+    [0.4, 'inset(72% 0 4% 0)', 14, 7], [0.52, 'inset(0 0 0 0)', -6, 4], [0.64, 'inset(30% 0 42% 0)', 8, 5], [0.78, 'inset(0 0 0 0)', 3, 2],
+  ];
+  const f: Keyframe[] = [];
+  const o = (t: number) => (mode === 'in' ? (t < 0.08 ? 0 : op) : mode === 'out' ? (t > 0.86 ? 0 : op) : op);
+  f.push({ offset: 0, opacity: o(0), clipPath: 'inset(0 0 0 0)', translate: T(0, 0), filter: RGB_SPLIT(0), ...cut });
+  // Building out plays the same cuts in reverse order (offsets stay ascending).
+  const seq = mode === 'out' ? slices.map((sl, i) => [sl[0], ...slices[slices.length - 1 - i].slice(1)] as typeof sl) : slices;
+  for (const [t, c, x, s] of seq) f.push({ offset: t, opacity: o(t), clipPath: c, translate: T(x, 0), filter: RGB_SPLIT(s), ...cut });
+  f.push({ offset: 0.9, opacity: o(0.9), clipPath: 'inset(0 0 0 0)', translate: T(0, 0), filter: RGB_SPLIT(0), ...cut });
+  f.push({ offset: 1, opacity: o(1), clipPath: 'inset(0 0 0 0)', translate: T(0, 0), filter: RGB_SPLIT(0) });
+  return f;
+}
+
+function flickerFrames(op: number, out: boolean): Keyframe[] {
+  const seq: [number, number][] = [[0, 0], [0.1, 1], [0.14, 0], [0.26, 1], [0.3, 0.25], [0.44, 1], [0.5, 0], [0.62, 1], [0.66, 0.5], [0.72, 1], [1, 1]];
+  return seq.map(([t, v]) => ({ offset: out ? 1 - t : t, opacity: (out ? v : v) * op, easing: 'steps(1, end)' })).sort((a, b) => a.offset - b.offset);
+}
 
 export const effectLabel = (a: Pick<Animation, 'kind' | 'effect'>) => {
   if (a.kind === 'motion') return 'Motion Path';
@@ -50,14 +98,23 @@ function offscreen(dir: Direction, el: SlideElement, W: number, H: number): [num
 const near = (dir: Direction, d = 60): [number, number] =>
   dir === 'left' ? [-d, 0] : dir === 'right' ? [d, 0] : dir === 'up' ? [0, -d] : [0, d];
 
+/** 3D flip axis for a direction: the object turns in from that side. */
+const dirAxis = (dir: Direction) => (dir === 'left' || dir === 'right'
+  ? { fn: 'rotateY', sign: dir === 'left' ? -1 : 1 }
+  : { fn: 'rotateX', sign: dir === 'up' ? 1 : -1 });
+
 const wipeFrom = (dir: Direction): string =>
   dir === 'left' ? 'inset(0 100% 0 0)' : dir === 'right' ? 'inset(0 0 0 100%)' : dir === 'up' ? 'inset(0 0 100% 0)' : 'inset(100% 0 0 0)';
 const splitFrom = (dir: Direction): string => (dir === 'left' || dir === 'right' ? 'inset(0 50% 0 50%)' : 'inset(50% 0 50% 0)');
 
 export interface EffectSpec { keyframes: Keyframe[]; easing: string; persist?: Partial<Persist> }
 
-export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: number, base: Persist): EffectSpec {
+export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: number, base: Persist, accent = '#4da3ff'): EffectSpec {
   const op = base.opacity ?? el.opacity ?? 1;
+  const own = ownTransform(el);
+  const TF = (pre: string) => `${pre} ${own}`.trim();
+  const SS = (x: number, y: number) => `${base.scale * x} ${base.scale * y}`;
+  const axis = dirAxis(a.direction || 'down');
   const T = (x: number, y: number) => `${base.tx + x}px ${base.ty + y}px`;
   const S = (s: number) => `${base.scale * s}`;
   const R = (r: number) => `${base.rotate + r}deg`;
@@ -85,6 +142,17 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
       case 'blur': return k([{ filter: 'blur(24px)', opacity: 0, scale: S(1.08) }, { filter: 'blur(0px)', opacity: op, scale: S(1) }], 'ease-out');
       case 'genie': return k([{ scale: S(0.05), translate: T(0, 200), opacity: 0 }, { scale: S(1), translate: T(0, 0), opacity: op }], 'cubic-bezier(0.2, 0.8, 0.2, 1)');
       case 'typewriter': return k([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], 'steps(24, end)');
+      case 'flipIn': return k([{ transform: TF(`perspective(1600px) ${axis.fn}(${axis.sign * 90}deg)`), opacity: 0 }, { opacity: op, offset: 0.25 }, { transform: TF(`perspective(1600px) ${axis.fn}(0deg)`), opacity: op }], 'cubic-bezier(0.2, 0.8, 0.25, 1)');
+      case 'unfold': return k([{ transform: TF('perspective(1400px) rotateX(-95deg)'), transformOrigin: '50% 0%', opacity: 0 }, { opacity: op, offset: 0.2, transformOrigin: '50% 0%' }, { transform: TF('perspective(1400px) rotateX(0deg)'), transformOrigin: '50% 0%', opacity: op }], 'cubic-bezier(0.25, 1.3, 0.5, 1)');
+      case 'focusIn': return k([{ scale: S(1.5), filter: 'blur(28px)', opacity: 0 }, { scale: S(1), filter: 'blur(0px)', opacity: op }], 'cubic-bezier(0.16, 1, 0.3, 1)');
+      case 'glitchIn': return k(glitchFrames(op, T, 'in'), 'linear');
+      case 'lightSpeedIn': { const sx = dir === 'right' ? 1 : -1; return k([{ translate: T(sx * 600, 0), transform: TF(`skewX(${sx * 30}deg)`), opacity: 0 }, { translate: T(0, 0), transform: TF(`skewX(${-sx * 14}deg)`), opacity: op, offset: 0.6 }, { transform: TF(`skewX(${sx * 5}deg)`), offset: 0.8 }, { translate: T(0, 0), transform: TF('skewX(0deg)'), opacity: op }], 'ease-out'); }
+      case 'rollIn': { const [x, y] = near(dir, 520); const r = (dir === 'right' || dir === 'down' ? 1 : -1) * 140; return k([{ translate: T(x, y), rotate: R(r), opacity: 0 }, { translate: T(0, 0), rotate: R(0), opacity: op }], 'cubic-bezier(0.2, 0.8, 0.2, 1)'); }
+      case 'backIn': { const [x, y] = offscreen(dir, el, W, H); return k([{ translate: T(x, y), scale: S(0.7), opacity: 0.7 }, { translate: T(0, 0), scale: S(0.7), opacity: op, offset: 0.7 }, { translate: T(0, 0), scale: S(1), opacity: op }], 'cubic-bezier(0.3, 0, 0.2, 1)'); }
+      case 'elastic': return k([{ scale: S(0), opacity: 0 }, { opacity: op, offset: 0.15 }, { scale: S(1), opacity: op }], CSS_EASINGS.elastic);
+      case 'flickerIn': return k(flickerFrames(op, false), 'linear');
+      case 'diamond': return k([{ clipPath: 'polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%)', opacity: op }, { clipPath: 'polygon(50% -50%, 150% 50%, 50% 150%, -50% 50%)', opacity: op }], 'ease-in-out');
+      case 'stretch': { const h = dir === 'left' || dir === 'right'; return k([{ scale: h ? SS(0.02, 1) : SS(1, 0.02), opacity: op }, { scale: h ? SS(1.06, 1) : SS(1, 1.06), offset: 0.7, opacity: op }, { scale: SS(1, 1), opacity: op }], 'cubic-bezier(0.3, 0.9, 0.3, 1)'); }
     }
     return k([{ opacity: 0 }, { opacity: op }]);
   }
@@ -104,6 +172,15 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
       case 'spinOut': return k([{ rotate: R(0), scale: S(1), opacity: op }, { rotate: R(360), scale: S(0), opacity: 0 }], 'ease-in');
       case 'genieOut': return k([{ scale: S(1), translate: T(0, 0), opacity: op }, { scale: S(0.05), translate: T(0, 200), opacity: 0 }], 'cubic-bezier(0.6, 0, 0.8, 0.2)');
       case 'blurOut': return k([{ filter: 'blur(0px)', opacity: op }, { filter: 'blur(24px)', opacity: 0 }], 'ease-in');
+      case 'flipOut': return k([{ transform: TF(`perspective(1600px) ${axis.fn}(0deg)`), opacity: op }, { opacity: op, offset: 0.75 }, { transform: TF(`perspective(1600px) ${axis.fn}(${-axis.sign * 90}deg)`), opacity: 0 }], 'cubic-bezier(0.6, 0, 0.8, 0.3)');
+      case 'focusOut': return k([{ scale: S(1), filter: 'blur(0px)', opacity: op }, { scale: S(1.5), filter: 'blur(28px)', opacity: 0 }], 'cubic-bezier(0.7, 0, 0.84, 0)');
+      case 'glitchOut': return k(glitchFrames(op, T, 'out'), 'linear');
+      case 'lightSpeedOut': { const sx = dir === 'left' ? -1 : 1; return k([{ translate: T(0, 0), transform: TF('skewX(0deg)'), opacity: op }, { translate: T(sx * 600, 0), transform: TF(`skewX(${sx * 30}deg)`), opacity: 0 }], 'ease-in'); }
+      case 'rollOut': { const [x, y] = near(dir, 520); const r = (dir === 'right' || dir === 'down' ? 1 : -1) * 140; return k([{ translate: T(0, 0), rotate: R(0), opacity: op }, { translate: T(x, y), rotate: R(r), opacity: 0 }], 'cubic-bezier(0.6, 0, 0.8, 0.3)'); }
+      case 'backOut': { const [x, y] = offscreen(dir, el, W, H); return k([{ translate: T(0, 0), scale: S(1), opacity: op }, { translate: T(0, 0), scale: S(0.7), opacity: op, offset: 0.3 }, { translate: T(x, y), scale: S(0.7), opacity: 0.7 }], 'cubic-bezier(0.6, 0, 0.7, 0.2)'); }
+      case 'flickerOut': return k(flickerFrames(op, true), 'linear');
+      case 'hinge': { const o = { transformOrigin: '0% 0%' }; return k([{ ...o, rotate: R(0), translate: T(0, 0), opacity: op }, { ...o, rotate: R(80), offset: 0.2 }, { ...o, rotate: R(60), offset: 0.4 }, { ...o, rotate: R(80), offset: 0.6 }, { ...o, rotate: R(60), translate: T(0, 0), opacity: op, offset: 0.8 }, { ...o, rotate: R(70), translate: T(0, H), opacity: 0 }], 'ease-in-out'); }
+      case 'collapse': return k([{ scale: SS(1, 1), opacity: op }, { scale: SS(1.04, 0.9), opacity: op, offset: 0.25 }, { scale: SS(1, 0.01), opacity: 0 }], 'cubic-bezier(0.6, 0, 0.8, 0.3)');
     }
     return k([{ opacity: op }, { opacity: 0 }]);
   }
@@ -124,6 +201,19 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
     case 'flash': return k([{ opacity: op }, { opacity: 0 }, { opacity: op }, { opacity: 0 }, { opacity: op }], 'linear');
     case 'colorPulse': return k([{ filter: 'brightness(1)' }, { filter: 'brightness(1.6) saturate(1.3)' }, { filter: 'brightness(1)' }], 'ease-in-out');
     case 'transparency': { const o = amt ?? 0.4; return k([{ opacity: op }, { opacity: o }], 'ease-in-out', { opacity: o }); }
+    case 'heartbeat': return k([[0, 1], [0.14, 1.16], [0.28, 1], [0.42, 1.16], [0.7, 1], [1, 1]].map(([o, v]) => ({ offset: o, scale: S(v) })), 'ease-in-out');
+    case 'rubberBand': return k([[0, 1, 1], [0.3, 1.25, 0.75], [0.4, 0.75, 1.25], [0.5, 1.15, 0.85], [0.65, 0.95, 1.05], [0.75, 1.05, 0.95], [1, 1, 1]].map(([o, x, y]) => ({ offset: o, scale: SS(x, y) })), 'linear');
+    case 'tada': return k([[0, 1, 0], [0.1, 0.9, -3], [0.2, 0.9, -3], [0.3, 1.1, 3], [0.4, 1.1, -3], [0.5, 1.1, 3], [0.6, 1.1, -3], [0.7, 1.1, 3], [0.8, 1.1, -3], [0.9, 1.1, 3], [1, 1, 0]].map(([o, sc, r]) => ({ offset: o, scale: S(sc), rotate: R(r) })), 'ease-in-out');
+    case 'wobble': return k([[0, 0, 0], [0.15, -0.25, -5], [0.3, 0.2, 3], [0.45, -0.15, -3], [0.6, 0.1, 2], [0.75, -0.05, -1], [1, 0, 0]].map(([o, x, r]) => ({ offset: o, translate: T(x * el.w, 0), rotate: R(r) })), 'ease-in-out');
+    case 'swing': return k([[0, 0], [0.2, 15], [0.4, -10], [0.6, 5], [0.8, -5], [1, 0]].map(([o, r]) => ({ offset: o, rotate: R(r), transformOrigin: '50% 0%' })), 'ease-in-out');
+    case 'headShake': return k([[0, 0, 0], [0.065, -6, -9], [0.185, 5, 7], [0.315, -3, -5], [0.435, 2, 3], [0.5, 0, 0], [1, 0, 0]].map(([o, x, r]) => ({ offset: o, translate: T(x, 0), rotate: R(r) })), 'ease-in-out');
+    case 'glow': { const g = (b: number) => `drop-shadow(0 0 ${b}px ${accent}) drop-shadow(0 0 ${b / 3}px ${accent})`; return k([{ filter: g(0) }, { filter: g(36) }, { filter: g(0) }], 'ease-in-out'); }
+    case 'glitch': return k(glitchFrames(op, T, 'emph'), 'linear');
+    case 'float': { const d = amt ?? 18; return k([{ translate: T(0, 0) }, { translate: T(0, -d) }, { translate: T(0, 0) }], 'ease-in-out'); }
+    case 'breathe': return k([{ scale: S(1) }, { scale: S(1.05) }, { scale: S(1) }], 'ease-in-out');
+    case 'flip3d': return k([{ transform: TF('perspective(1600px) rotateY(0deg)') }, { transform: TF('perspective(1600px) rotateY(360deg)') }], 'cubic-bezier(0.45, 0, 0.25, 1)');
+    case 'blink': return k([{ opacity: op }, { opacity: 0, offset: 0.25 }, { opacity: op, offset: 0.5 }, { opacity: 0, offset: 0.75 }, { opacity: op }].map((f) => ({ ...f, easing: 'steps(1, end)' })), 'linear');
+    case 'hueShift': return k([{ filter: 'hue-rotate(0deg)' }, { filter: 'hue-rotate(360deg)' }], 'linear');
   }
   return k([{ scale: S(1) }, { scale: S(1.1) }, { scale: S(1) }]);
 }

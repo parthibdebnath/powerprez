@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, FolderOpen, Sparkles, Search, MoreHorizontal } from 'lucide-react';
+import { Plus, FolderOpen, Sparkles, MousePointerClick, Search, MoreHorizontal } from 'lucide-react';
 import { listDocs, deleteDoc, loadDoc, saveDoc, type DocMeta } from '../io/db';
 import { navigate } from '../router';
 import { SlideThumb } from '../render/SlideView';
@@ -64,6 +64,12 @@ export function Home() {
     await saveDoc(d);
     navigate(`/edit/${d.id}`);
   };
+  const interactiveTour = async () => {
+    const { interactiveDeck } = await import('../model/interactiveSample');
+    const d = interactiveDeck();
+    await saveDoc(d);
+    navigate(`/edit/${d.id}`);
+  };
 
   const docMenu = (m: DocMeta): MenuItem[] => [
     { label: 'Open', action: () => navigate(`/edit/${m.id}`) },
@@ -104,6 +110,11 @@ export function Home() {
                 <div className="doc-thumb tour-thumb"><Sparkles size={28} /><span>Powerprez Showcase</span></div>
                 <div className="doc-name">Showcase: Morph & more</div>
                 <div className="doc-date">Play it, then see how it’s made</div>
+              </button>
+              <button className="doc-card tour interactive" onClick={interactiveTour}>
+                <div className="doc-thumb tour-thumb interactive"><MousePointerClick size={28} /><span>Interactive Tour</span></div>
+                <div className="doc-name">Interactive: hover, click & branch</div>
+                <div className="doc-date">Effects, branching menus, zoom links</div>
               </button>
               {filtered.map((m) => (
                 <div key={m.id} className="doc-card" onDoubleClick={() => navigate(`/edit/${m.id}`)} onClick={() => navigate(`/edit/${m.id}`)} onContextMenu={(e) => openContextMenu(e, docMenu(m))}>

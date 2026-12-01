@@ -54,6 +54,7 @@ export const CSS_EASINGS: Record<string, string> = {
   easeOut: 'cubic-bezier(0, 0, 0.2, 1)',
   spring: 'linear(0, 0.2 6%, 0.58 14%, 0.86 22%, 1.03 31%, 1.07 38%, 1.05 46%, 1.0 60%, 0.99 72%, 1)',
   bounce: 'linear(0, 0.06, 0.25 18%, 1 36%, 0.81, 0.76, 0.81, 1, 0.94, 0.92, 0.94, 1 82%, 0.98, 1)',
+  elastic: 'linear(0, 0.45 7%, 0.88 13%, 1.13 19%, 1.2 24%, 1.12 31%, 0.97 39%, 0.94 45%, 0.98 55%, 1.02 66%, 1 80%, 1)',
 };
 
 export const easing = (name: string | undefined) => EASINGS[name || 'smooth'] || EASINGS.smooth;

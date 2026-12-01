@@ -17,6 +17,11 @@
 /* Genie build (src/engine/genie.ts) */
 .genie-canvas { position: absolute; pointer-events: none; }
 .genie-hidden { visibility: hidden !important; }
+/* Per-letter builds (src/engine/letters.ts) */
+.tb .lt { position: relative; }
+/* Interactive objects (src/engine/interactions.ts) */
+.player-live [data-act] { cursor: pointer; }
+.ix-shine { position: absolute; inset: 0; pointer-events: none; opacity: 0; mix-blend-mode: soft-light; overflow: hidden; }
 /* Typing build (src/engine/typing.ts) */
 .tb.typing .tc, .tb.typing li { visibility: hidden; }
 .tb.typing .tc.on, .tb.typing li.on { visibility: visible; }

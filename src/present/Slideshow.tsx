@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X, Maximize, Minimize, Grid3x3, MonitorPlay, Pause, Play as PlayIcon, RotateCcw, Minus, Plus } from 'lucide-react';
 import type { Deck } from '../model/types';
-import { Player, type PlayerControl, type PlayerState } from './Player';
+import { Player, type PlayerControl, type PlayerState, type PlayerAction } from './Player';
 import { SlideThumb } from '../render/SlideView';
 import { preloadDeckAssets, assetUrlSync } from '../io/db';
 import { loadDeckFonts } from '../render/fontLoad';
@@ -13,6 +13,7 @@ export type ChannelMsg =
   | { type: 'cmd'; cmd: 'next' | 'prev' }
   | { type: 'goto'; index: number; step: number }
   | { type: 'screen'; screen: PlayerState['screen'] }
+  | { type: 'act'; action: PlayerAction }
   | { type: 'ready' }
   | { type: 'state'; state: PlayerState }
   | { type: 'end' };
@@ -182,7 +183,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
 
   if (presenterMode) {
     return createPortal(
-      <PresenterView deck={deck} start={startIdx} playerRef={player} state={state} setState={setState}
+      <PresenterView deck={deck} start={startIdx} playerRef={player} state={state} setState={setState} onAction={(a) => send({ type: 'act', action: a })}
         onNext={next} onPrev={prev} onGoto={goto} onExit={onExit}
         onReopen={() => { const w = window.open(appUrl(audienceUrl || `/play/${cid}?slide=${state?.index ?? start}`), 'pp-audience', 'popup=yes,width=1280,height=760'); audience.current = w; }}
         onSingle={() => { send({ type: 'end' }); setPresenterMode(false); }} />,
@@ -222,8 +223,8 @@ function fmtTime(ms: number) {
   return (h ? `${h}:${String(m).padStart(2, '0')}` : String(m)) + ':' + String(ss).padStart(2, '0');
 }
 
-function PresenterView({ deck, start, playerRef, state, setState, onNext, onPrev, onGoto, onExit, onReopen, onSingle }: {
-  deck: Deck; start: number; playerRef: React.RefObject<PlayerControl | null>; state: PlayerState | null; setState: (s: PlayerState) => void;
+function PresenterView({ deck, start, playerRef, state, setState, onAction, onNext, onPrev, onGoto, onExit, onReopen, onSingle }: {
+  deck: Deck; start: number; playerRef: React.RefObject<PlayerControl | null>; state: PlayerState | null; setState: (s: PlayerState) => void; onAction: (a: PlayerAction) => void;
   onNext: () => void; onPrev: () => void; onGoto: (i: number) => void; onExit: () => void; onReopen: () => void; onSingle: () => void;
 }) {
   const [t0, setT0] = useState(() => Date.now());
@@ -260,7 +261,7 @@ function PresenterView({ deck, start, playerRef, state, setState, onNext, onPrev
         <div className="pv-current">
           <div className="pv-label">Current — Slide {idx + 1} of {deck.slides.length}{buildsLeft > 0 ? ` · ${buildsLeft} build${buildsLeft > 1 ? 's' : ''} remaining` : ''}</div>
           <div className="pv-stage" onClick={onNext}>
-            <Player ref={playerRef} deck={deck} startIndex={start} interactive={false} onState={setState} />
+            <Player ref={playerRef} deck={deck} startIndex={start} interactive={false} pointer onAction={onAction} onState={setState} />
           </div>
         </div>
         <div className="pv-side">

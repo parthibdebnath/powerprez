@@ -100,9 +100,46 @@ interface BaseElement {
   hidden?: boolean;
   shadow?: Shadow | null;
   /** Optional hyperlink on click during presentation. */
-  link?: { kind: 'url'; url: string } | { kind: 'slide'; slideId: ID } | { kind: 'next' | 'prev' | 'first' | 'last' | 'end' } | null;
+  link?: Link | null;
+  /** Hover / click reactions during presentation (see src/engine/interactions.ts). */
+  interactions?: Interaction[];
   /** Placeholder role from a layout — lets layouts re-flow content. */
   placeholder?: 'title' | 'subtitle' | 'body' | 'number' | 'media';
+}
+
+/**
+ * Click action. `slide` may point at a skipped (hidden) slide, which is how branches are
+ * built: a menu slide links to skipped slides, and those link `back` to where you came from.
+ * `zoom`: the target slide grows out of the clicked object (and shrinks back into it on return).
+ */
+export type Link = (
+  | { kind: 'url'; url: string }
+  | { kind: 'slide'; slideId: ID }
+  | { kind: 'next' | 'prev' | 'first' | 'last' | 'end' | 'back' }
+) & { zoom?: boolean };
+
+export type InteractTrigger = 'hover' | 'click';
+
+/**
+ * An object's live reaction while presenting. State effects (lift, grow, move, reveal…) go to
+ * their active state on hover and return when the pointer leaves; on click they toggle.
+ * One-shot effects (pulse, shake, spin…) play once per hover/click.
+ */
+export interface Interaction {
+  id: ID;
+  trigger: InteractTrigger;
+  effect: string;
+  /** Object that reacts; null/undefined = the object itself. */
+  targetId?: ID | null;
+  duration: number; // ms
+  easing?: 'smooth' | 'linear' | 'easeIn' | 'easeOut' | 'bounce' | 'spring';
+  /** Effect strength: scale factor, degrees, opacity or px, depending on the effect. */
+  amount?: number;
+  /** Move effect: offset in slide px. */
+  dx?: number;
+  dy?: number;
+  /** Glow colour (CSS or theme ref); default accent 1. */
+  color?: string;
 }
 
 export interface ShapeElement extends BaseElement {
@@ -244,7 +281,8 @@ export type ElementType = SlideElement['type'];
 
 export type TransitionType =
   | 'none' | 'morph' | 'fade' | 'fadeBlack' | 'push' | 'wipe' | 'split' | 'reveal' | 'cover'
-  | 'uncover' | 'zoom' | 'shape' | 'flip' | 'cube' | 'swap' | 'slide' | 'dissolve' | 'blinds';
+  | 'uncover' | 'zoom' | 'shape' | 'flip' | 'cube' | 'swap' | 'slide' | 'dissolve' | 'blinds'
+  | 'zoomThrough' | 'whirl' | 'glitch' | 'iris' | 'stretch';
 
 export type Direction = 'left' | 'right' | 'up' | 'down';
 
@@ -296,6 +334,8 @@ export interface Animation {
   typeUnit?: 'char' | 'word';
   /** Genie: where the Dock sits along the chosen slide edge (0..1, default 0.5). */
   dockAt?: number;
+  /** Emphasis: keep repeating until the slide is left (doesn't hold up the next click). */
+  loop?: boolean;
 }
 
 export interface Slide {
@@ -313,6 +353,9 @@ export interface Slide {
    *  (after `advanceAfter` ms, default 0). Chains of them play straight through. */
   passThrough?: boolean;
   section?: string | null;
+  /** End of a branch: when the slide is finished, return to the slide that linked here
+   *  (if it was reached by a link) instead of going on to the next slide. */
+  returnAfter?: boolean;
 }
 
 export interface Asset {

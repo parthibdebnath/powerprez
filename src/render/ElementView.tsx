@@ -352,7 +352,8 @@ export const ElementView = memo(function ElementView(p: ElementViewProps & { hid
   if (el.hidden && p.mode !== 'edit') return null;
   const hidden = p.hidden || !!hiddenSet?.has(el.id);
   return (
-    <div className="el" data-el={el.id} style={{ ...elementBoxStyle(el), ...(hidden ? { visibility: 'hidden' } : null), ...p.style }}>
+    <div className="el" data-el={el.id} data-act={p.mode === 'present' && (el.link || el.interactions?.some((i) => i.trigger === 'click')) ? '' : undefined}
+      style={{ ...elementBoxStyle(el), ...(hidden ? { visibility: 'hidden' } : null), ...p.style }}>
       <ElementContent {...p} />
     </div>
   );

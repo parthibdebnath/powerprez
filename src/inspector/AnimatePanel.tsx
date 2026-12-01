@@ -12,6 +12,7 @@ import * as C from '../editor/commands';
 import { previewTransition } from '../editor/actions';
 import { useSelected } from './shared';
 import { htmlToText } from '../model/util';
+import { InteractSection, BranchSection } from './InteractPanel';
 
 const DIRS: { value: Direction; label: string }[] = [
   { value: 'left', label: 'From Left' }, { value: 'right', label: 'From Right' }, { value: 'up', label: 'From Top' }, { value: 'down', label: 'From Bottom' },
@@ -49,6 +50,11 @@ function TransitionGlyph({ t }: { t: TransitionType }) {
     cube: <><path d="M4 8l10 -2v16l-10 -2z" fill={A} /><path d="M14 6l14 2v12l-14 2z" fill={B} /></>,
     swap: <>{box(3, 8, 16, 12, A)}{box(13, 6, 16, 14, B)}</>,
     slide: <>{box(4, 6, 24, 16, A, 0.5)}{box(14, 6, 16, 16, B)}</>,
+    zoomThrough: <>{box(4, 6, 24, 16, A, 0.35)}{box(9, 9, 14, 10, A, 0.6)}{box(13, 11, 6, 6, B)}</>,
+    whirl: <>{box(4, 6, 24, 16, A)}<path d="M16 14m-6 0a6 6 0 1 0 6-6" fill="none" stroke={B} strokeWidth="2" /></>,
+    iris: <>{box(4, 6, 24, 16, A)}<path d="M16 7l8 7-8 7-8-7z" fill={B} /></>,
+    stretch: <>{box(4, 6, 24, 16, A)}{box(4, 6, 9, 16, B)}<path d="M15 14h7m-2-2l2 2-2 2" stroke={B} strokeWidth="1.3" fill="none" /></>,
+    glitch: <>{box(4, 6, 24, 16, A)}{box(2, 9, 18, 3, B)}{box(10, 15, 20, 3, '#ff2d6f', 0.8)}{box(6, 19, 14, 2, '#00e5ff', 0.8)}</>,
   };
   return <svg width="32" height="28" viewBox="0 0 32 28">{g[t]}</svg>;
 }
@@ -116,6 +122,7 @@ function TransitionPanel() {
           </Row>
         )}
       </Section>
+      <BranchSection slide={slide} />
     </>
   );
 }
@@ -151,6 +158,7 @@ function BuildPanel({ els }: { els: SlideElement[] }) {
           <PopUp<string> value={null} placeholder="Add Another Effect" onChange={(e) => C.addAnimation(kind, e)} options={list.map((e) => ({ value: e.id, label: e.label }))} />
         )}
       </Section>
+      {els.length === 1 && <InteractSection el={els[0]} />}
       <BuildOrder selected={selAnim} />
     </>
   );
@@ -202,7 +210,10 @@ function AnimEditor({ a }: { a: Animation }) {
         </Row>
       )}
       {a.kind === 'emphasis' && (
-        <Row label="Repeat"><NumberField value={a.repeat || 1} min={1} max={20} width={70} onChange={(v) => set({ repeat: v })} /></Row>
+        <Row label="Repeat">
+          {!a.loop && <NumberField value={a.repeat || 1} min={1} max={20} width={70} onChange={(v) => set({ repeat: v })} />}
+          <Switch checked={!!a.loop} onChange={(v) => set({ loop: v || undefined })} /><span className="label-2 small">Loop until next slide</span>
+        </Row>
       )}
       {a.kind === 'motion' && a.path && (
         <Row label="Move by">

@@ -1,7 +1,9 @@
 import type { Draft } from 'immer';
 import type {
   SlideElement, Slide, Deck, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
+  Interaction, InteractTrigger,
 } from '../model/types';
+import { makeInteraction } from '../engine/interactions';
 import {
   useEditor, update, updateSlide, select, currentSlide, findSlide, toast, selectedElements, setSlide, updateElements, activeContainer,
 } from '../store/editor';
@@ -534,6 +536,14 @@ export function pastePayload(p: ClipPayload) {
     c.x += 30; c.y += 30;
     return c;
   });
+  // reactions aimed at other pasted objects follow them to their new ids
+  if (idMap.size) {
+    const remap = (e: SlideElement) => {
+      e.interactions?.forEach((i) => { if (i.targetId && idMap.has(i.targetId)) i.targetId = idMap.get(i.targetId)!; });
+      if (e.type === 'group') e.children.forEach(remap);
+    };
+    els.forEach(remap);
+  }
   insertElements(els);
   if (p.animations?.length && p.srcSlide !== slide.id) {
     updateSlide((sl) => { for (const a of p.animations!) sl.animations.push({ ...a, id: uid(), elementId: idMap.get(a.elementId) || a.elementId }); });
@@ -770,6 +780,39 @@ export function addAnimation(kind: Animation['kind'], effect: string) {
   }));
   updateSlide((s) => { s.animations.push(...added); });
   useEditor.setState({ selectedAnimId: added[0].id });
+}
+
+// ============================================================================
+// Interactivity (hover / click reactions, branching)
+// ============================================================================
+
+export function addInteraction(elId: string, trigger: InteractTrigger, effect: string) {
+  const ix = makeInteraction(trigger, effect);
+  updateElements([elId], (x) => { (x.interactions ||= []).push(ix as Draft<Interaction>); });
+}
+
+export function updateInteraction(elId: string, ixId: string, patch: Partial<Interaction>, key?: string) {
+  updateElements([elId], (x) => { const i = x.interactions?.find((y) => y.id === ixId); if (i) Object.assign(i, patch); }, { key: key ?? 'ix:' + ixId });
+}
+
+export function removeInteraction(elId: string, ixId: string) {
+  updateElements([elId], (x) => {
+    x.interactions = x.interactions?.filter((y) => y.id !== ixId);
+    if (!x.interactions?.length) delete x.interactions;
+  });
+}
+
+/** A small "Back" button that returns to the slide that linked here (branch slides). */
+export function insertBackButton() {
+  const d = deck();
+  const el = makeShape('roundRect', {
+    name: 'Back Button', x: 60, y: d.height - 150, w: 220, h: 84, adj: 0.5,
+    fill: { type: 'solid', color: '@accent1' },
+    text: textBody('← Back', { fontSize: 34, fontWeight: 600, color: '#ffffff', align: 'center' }, { vAlign: 'middle', autofit: 'none' }),
+    link: { kind: 'back' },
+    interactions: [makeInteraction('hover', 'lift')],
+  });
+  insertElements([el]);
 }
 
 export function updateAnimation(id: string, patch: Partial<Animation>, key?: string) {

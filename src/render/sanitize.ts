@@ -79,6 +79,32 @@ export function sanitizeHtml(html: string, opts: { keepStyles?: boolean } = {}):
   return fixed.innerHTML || '<p><br></p>';
 }
 
+const finite = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+const SAFE_COLOR = /^(@[a-z0-9]+(\/\d{1,3})?|#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d.,\s%deg/]+\)|[a-z]{3,20})$/i;
+const EASES = new Set(['smooth', 'linear', 'easeIn', 'easeOut', 'bounce', 'spring']);
+
+/** Interactions feed numbers and colours into CSS: keep only well-formed values. */
+function cleanInteractions(v: unknown): unknown[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x) => x && typeof x === 'object').slice(0, 50).map((x) => {
+    const r = x as Record<string, unknown>;
+    const out: Record<string, unknown> = {
+      id: String(r.id ?? '').slice(0, 64),
+      trigger: r.trigger === 'click' ? 'click' : 'hover',
+      effect: typeof r.effect === 'string' && /^[a-zA-Z0-9]{1,40}$/.test(r.effect) ? r.effect : 'lift',
+      targetId: typeof r.targetId === 'string' ? r.targetId.slice(0, 64) : null,
+      duration: finite(r.duration, 0, 60000) ?? 300,
+    };
+    if (typeof r.easing === 'string' && EASES.has(r.easing)) out.easing = r.easing;
+    for (const [k, lo, hi] of [['amount', -100000, 100000], ['dx', -100000, 100000], ['dy', -100000, 100000]] as const) {
+      const n = finite(r[k], lo, hi);
+      if (n !== undefined) out[k] = n;
+    }
+    if (typeof r.color === 'string' && SAFE_COLOR.test(r.color.trim())) out.color = r.color.trim();
+    return out;
+  });
+}
+
 /** Sanitize every rich-text field in an untrusted deck in place. */
 export function sanitizeDeck<T>(deck: T): T {
   const visit = (o: unknown) => {
@@ -88,6 +114,7 @@ export function sanitizeDeck<T>(deck: T): T {
     for (const k of Object.keys(rec)) {
       const v = rec[k];
       if (k === 'html' && typeof v === 'string') rec[k] = sanitizeHtml(v);
+      else if (k === 'interactions') rec[k] = cleanInteractions(v);
       else if ((k === 'url' || k === 'href') && typeof v === 'string' && /^\s*javascript:/i.test(v)) rec[k] = '';
       else visit(v);
     }

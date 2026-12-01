@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import type { SlideElement } from '../model/types';
 import { updateElements, useEditor } from '../store/editor';
-import { Section, Row, NumberField, Checkbox, PopUp } from '../ui/controls';
+import { LinkEditor } from './InteractPanel';
+import { Section, Row, NumberField, Checkbox } from '../ui/controls';
 import * as C from '../editor/commands';
 import { unionBox } from '../model/util';
 import { worldify } from '../model/groupGeom';
@@ -97,9 +98,6 @@ export function ArrangePanel({ els: localEls }: { els: SlideElement[] }) {
 }
 
 function ObjectInfo({ el }: { el: SlideElement }) {
-  const deck = useEditor((s) => s.deck)!;
-  const link = el.link;
-  const kind = link?.kind ?? 'none';
   return (
     <Section title="Name & Link">
       <Row label="Name">
@@ -108,20 +106,8 @@ function ObjectInfo({ el }: { el: SlideElement }) {
           onKeyDown={(ev) => ev.stopPropagation()} />
       </Row>
       <div className="insp-cap" style={{ textAlign: 'left' }}>Morph tip: give objects on two slides the same name starting with “!!” to force them to morph into each other.</div>
-      <Row label="Link">
-        <PopUp<string> value={kind} onChange={(k) => updateElements([el.id], (x) => {
-          if (k === 'none') x.link = null;
-          else if (k === 'url') x.link = { kind: 'url', url: 'https://' };
-          else if (k === 'slide') x.link = { kind: 'slide', slideId: deck.slides[0].id };
-          else x.link = { kind: k as 'next' };
-        })} options={[{ value: 'none', label: 'None' }, { value: 'url', label: 'Webpage' }, { value: 'slide', label: 'Slide' }, { value: 'next', label: 'Next Slide' }, { value: 'prev', label: 'Previous Slide' }, { value: 'first', label: 'First Slide' }, { value: 'last', label: 'Last Slide' }, { value: 'end', label: 'Exit Slideshow' }]} />
-      </Row>
-      {link?.kind === 'url' && (
-        <Row label="URL"><input className="field" style={{ flex: 1 }} value={link.url} onKeyDown={(ev) => ev.stopPropagation()} onChange={(ev) => updateElements([el.id], (x) => { x.link = { kind: 'url', url: ev.target.value }; }, { key: 'link' })} /></Row>
-      )}
-      {link?.kind === 'slide' && (
-        <Row label="Slide"><PopUp value={link.slideId} onChange={(id) => updateElements([el.id], (x) => { x.link = { kind: 'slide', slideId: id }; })} options={deck.slides.map((s, i) => ({ value: s.id, label: `Slide ${i + 1}` }))} /></Row>
-      )}
+      <LinkEditor el={el} />
+      <div className="insp-cap" style={{ textAlign: 'left' }}>Hover and click effects are under Animate › Interactivity.</div>
     </Section>
   );
 }

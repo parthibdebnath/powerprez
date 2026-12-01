@@ -69,6 +69,7 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
       if (m.type === 'cmd') (m.cmd === 'next' ? player.current?.next() : player.current?.prev());
       else if (m.type === 'goto') player.current?.goto(m.index, m.step);
       else if (m.type === 'screen') player.current?.setScreen(m.screen);
+      else if (m.type === 'act') player.current?.act(m.action);
       else if (m.type === 'end') { setEnded(true); setTimeout(() => window.close(), 200); }
     };
     bc.postMessage({ type: 'ready' } satisfies ChannelMsg);

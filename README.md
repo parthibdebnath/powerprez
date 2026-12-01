@@ -17,7 +17,18 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - Align and distribute, smart guides, grid, lock and hide, an objects list, format painter and Find & Replace.
   - Undo and redo, and copy/paste between decks and slides.
 - **Slides.** 10 layouts, 12 themes with editable theme colours and fonts, backgrounds (colour, gradient or image), skipped slides and speaker notes.
-- **Motion.** 17 transitions plus Morph. Builds cover 16 entrance, 13 exit and 10 emphasis effects, plus motion paths. They can run on click, with the previous build or after it, with delay, duration, repeat and easing.
+- **Motion.** 22 transitions plus Morph. Builds cover 33 entrance, 25 exit and 23 emphasis effects, plus motion paths.
+  - Builds can run on click, with the previous build or after it, with delay, duration, repeat or loop, and easing.
+  - Kinetic type: letters or words rise, drop, focus, assemble, fall or scatter.
+  - VFX-style looks: glitch, neon flicker, 3D flips and unfolds, light speed and elastic.
+- **Interactivity.** Objects react while you present. See [docs/INTERACTIVITY.md](docs/INTERACTIVITY.md).
+  - **Hover effects** (lift, grow, move, tilt, 3D turn, glow, spotlight, reveal…) play forward on hover and reverse when the pointer leaves.
+  - **Click effects** toggle a state or play a one-shot. Neither kind advances the slide.
+  - Follow-the-pointer **3D Tilt** (with glare) and **Magnetic**.
+  - Any object can be the target, so a button can reveal a caption or move another object.
+- **Branching.** Click an object to jump to any slide, skipped ones included, optionally **zooming** out of that object.
+  - **Go Back** returns along the link, and branch slides can **return** automatically when they're done.
+  - Presenter view mirrors all of it to the audience window.
 - **Presenting.** Full-screen slideshow with:
   - presenter view, showing current and next slide, notes, a timer and a separate audience window
   - laser pointer, black or white screen, and a slide grid
@@ -83,6 +94,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 
 | Script | What it checks |
 |---|---|
+| `interactive.mjs`, `presenter-interactive.mjs` | Hover/click effects, zoom links into skipped slides, Back and return-at-end, new builds, presenter → audience mirroring |
 | `perf.mjs [throttle]` | Live slideshow frame times under CPU throttling with the GPU disabled |
 | `stress.mjs 300x40 [throttle]` | Editor on a 300-slide deck with 40 objects per slide: load, switching, drag, typing, autosave, memory |
 | `stress-play.mjs` | Morph with 40 objects per slide at 6× CPU throttle |

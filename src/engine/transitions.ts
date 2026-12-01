@@ -23,6 +23,11 @@ export const TRANSITIONS: { id: TransitionType; label: string; dir?: boolean; gr
   { id: 'cube', label: 'Cube', dir: true, group: 'Dynamic' },
   { id: 'swap', label: 'Swap', dir: true, group: 'Dynamic' },
   { id: 'slide', label: 'Slide', dir: true, group: 'Dynamic' },
+  { id: 'zoomThrough', label: 'Zoom Through', group: 'Dynamic' },
+  { id: 'whirl', label: 'Whirl', group: 'Dynamic' },
+  { id: 'iris', label: 'Diamond', group: 'Exciting' },
+  { id: 'stretch', label: 'Stretch', dir: true, group: 'Exciting' },
+  { id: 'glitch', label: 'Glitch', group: 'Exciting' },
 ];
 
 export interface TransitionSpec {
@@ -103,6 +108,43 @@ export function transitionSpec(type: TransitionType, dir: Direction, easingName 
       in: [{ translate: '0 0', scale: '0.7', opacity: 0.3, zIndex: 0 }, { translate: pct(fx * 0.55, fy * 0.55), scale: '0.78', offset: 0.5, zIndex: 3, opacity: 1 }, { translate: '0 0', scale: '1', zIndex: 3 }],
     };
     case 'slide': return { easing: 'cubic-bezier(0.16, 1, 0.3, 1)', out: [{ opacity: 1 }, { opacity: 0.4 }], in: [{ translate: pct(fx, fy) }, { translate: '0 0' }] };
+    case 'zoomThrough': return {
+      // fly through the old slide into the new one
+      easing: 'cubic-bezier(0.7, 0, 0.3, 1)', black: true,
+      out: [{ scale: '1', opacity: 1 }, { scale: '3', opacity: 0 }],
+      in: [{ scale: '0.35', opacity: 0 }, { scale: '0.35', opacity: 0, offset: 0.35 }, { scale: '1', opacity: 1 }],
+    };
+    case 'whirl': return {
+      easing: ease, black: true,
+      out: [{ rotate: '0deg', scale: '1', opacity: 1 }, { rotate: '-200deg', scale: '0.1', opacity: 0 }],
+      in: [{ rotate: '200deg', scale: '0.1', opacity: 0 }, { rotate: '200deg', scale: '0.1', opacity: 0, offset: 0.3 }, { rotate: '0deg', scale: '1', opacity: 1 }],
+    };
+    case 'iris': return {
+      easing: 'ease-in-out', out: null,
+      in: [{ clipPath: 'polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%)' }, { clipPath: 'polygon(50% -50%, 150% 50%, 50% 150%, -50% 50%)' }],
+    };
+    case 'stretch': {
+      const h = fx !== 0;
+      return {
+        easing: 'cubic-bezier(0.3, 0.9, 0.3, 1)', black: true,
+        out: [{ opacity: 1, scale: '1' }, { opacity: 0, scale: h ? '1.1 0.96' : '0.96 1.1' }],
+        in: [{ transformOrigin: originFor(fx, fy), scale: h ? '0 1' : '1 0' }, { transformOrigin: originFor(fx, fy), scale: '1 1' }],
+      };
+    }
+    case 'glitch': {
+      const cut = { easing: 'steps(1, end)' };
+      const split = (px: number) => (px ? `drop-shadow(${px}px 0 0 rgba(255,0,90,.8)) drop-shadow(${-px}px 0 0 rgba(0,229,255,.8))` : 'none');
+      const seq: [number, number, string, number, number][] = [
+        // offset, incoming opacity, incoming clip, x shift, rgb split
+        [0, 0, 'inset(0 0 0 0)', 0, 0], [0.12, 1, 'inset(12% 0 70% 0)', -40, 10], [0.22, 0, 'inset(0 0 0 0)', 0, 0],
+        [0.32, 1, 'inset(55% 0 18% 0)', 30, 8], [0.42, 1, 'inset(0 0 60% 0)', -18, 12], [0.55, 0, 'inset(0 0 0 0)', 0, 0],
+        [0.64, 1, 'inset(30% 0 30% 0)', 22, 6], [0.76, 1, 'inset(0 0 0 0)', -8, 8], [0.88, 1, 'inset(0 0 0 0)', 4, 3], [1, 1, 'inset(0 0 0 0)', 0, 0],
+      ];
+      return {
+        easing: 'linear', out: [{ opacity: 1, filter: 'none', ...cut }, { opacity: 1, filter: split(8), translate: '12px 0', offset: 0.3, ...cut }, { opacity: 1, translate: '0 0', filter: 'none', offset: 0.6, ...cut }, { opacity: 0 }],
+        in: seq.map(([o, op, c, x, sp]) => ({ offset: o, opacity: op, clipPath: c, translate: `${x}px 0`, filter: split(sp), ...cut })),
+      };
+    }
     default: return { out: null, in: null, easing: 'linear' };
   }
 }
