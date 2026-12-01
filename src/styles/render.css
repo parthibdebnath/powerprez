@@ -14,6 +14,13 @@
 .slide img { -webkit-user-drag: none; }
 
 .tb { outline: none; }
+/* Typing build (src/engine/typing.ts) */
+.tb.typing .tc, .tb.typing li { visibility: hidden; }
+.tb.typing .tc.on, .tb.typing li.on { visibility: visible; }
+.tcaret { position: relative; visibility: visible !important; }
+.tcaret::after { content: ''; position: absolute; left: 0.02em; top: 0.05em; height: 1.1em; border-left: 0.07em solid currentColor; animation: tcaret-blink 1.06s steps(1) infinite; }
+.tcaret.typing-now::after { animation: none; }
+@keyframes tcaret-blink { 50% { opacity: 0; } }
 .tb p { margin: 0 0 var(--pspace, 0); }
 .tb p:last-child, .tb li:last-child { margin-bottom: 0; }
 .tb ul, .tb ol { margin: 0 0 var(--pspace, 0); padding-left: 1.15em; }

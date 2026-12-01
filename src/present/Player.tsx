@@ -8,6 +8,7 @@ import { MorphStage } from '../engine/MorphStage';
 import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type Step, type Persist } from '../engine/animations';
 import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
+import { isTyping, runTyping } from '../engine/typing';
 
 // ============================================================================
 // Slideshow player.
@@ -195,7 +196,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     const before = stateAfter(slide, steps, playing.step);
     const persist = new Map(before.persist);
     const anims: Animation[] = [];
-    for (const { anim, start } of [...st.items].sort((a, b) => a.start - b.start)) {
+    for (const { anim, start, duration } of [...st.items].sort((a, b) => a.start - b.start)) {
       const node = root.querySelector<HTMLElement>(`[data-el="${CSS.escape(anim.elementId)}"]`);
       const el = findDeep(slide.elements, anim.elementId);
       if (!node || !el) continue;
@@ -203,6 +204,10 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       const spec = effectKeyframes(anim, el, W, H, base);
       if (spec.persist) persist.set(el.id, { ...base, ...spec.persist });
       applyPersist(node, base);
+      if (isTyping(anim)) {
+        const ta = runTyping(node, anim, base.opacity ?? el.opacity ?? 1, start, duration);
+        if (ta) { anims.push(ta); continue; }
+      }
       anims.push(node.animate(spec.keyframes, {
         duration: Math.max(1, anim.duration), delay: start, fill: 'both', easing: spec.easing,
         iterations: Math.max(1, anim.repeat || 1),
@@ -252,7 +257,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   // Auto-play first step (with/after previous at slide start) once the slide is shown.
   useEffect(() => {
     if (trans || playing || !slide || instant) return;
-    if (step === 0 && steps[0]?.auto) setPlaying({ step: 0, key: ++keySeq.current });
+    if ((step === 0 && steps[0]?.auto) || (slide.passThrough && step < steps.length)) setPlaying({ step, key: ++keySeq.current });
   }, [trans, playing, slide, step, steps, instant]);
 
   // WAAPI transitions on the persistent layers.
@@ -307,11 +312,13 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     if (screen !== 'none') { setScreen('none'); return; }
     if (trans) { skipRunning(); setTrans(null); return; }
     if (playing) { skipRunning(); return; }
-    if (ended) { startSlide(order.length - 1, false, true); return; }
+    if (ended) { let p = order.length - 1; while (p > 0 && deck.slides[order[p]].passThrough) p--; startSlide(p, false, true); return; }
     const firstClick = steps[0]?.auto ? 1 : 0;
-    if (step > firstClick) { setStep(step - 1); return; }
-    if (pos > 0) startSlide(pos - 1, false, true);
-  }, [screen, trans, playing, ended, steps, step, pos, order.length, startSlide, skipRunning]);
+    if (step > firstClick && !slide?.passThrough) { setStep(step - 1); return; }
+    let p = pos - 1;
+    while (p > 0 && deck.slides[order[p]].passThrough) p--; // in-between slides aren't stops
+    if (p >= 0) startSlide(p, false, true);
+  }, [screen, trans, playing, ended, steps, step, pos, order, deck.slides, slide, startSlide, skipRunning]);
 
   const goto = useCallback((index: number, st = 0) => {
     const p = order.indexOf(index);
@@ -330,11 +337,14 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   // ---------- Auto advance ----------
   useEffect(() => {
     if (!slide || trans || playing || ended || step < steps.length) return;
-    const ms = slide.advanceAfter;
+    const ms = slide.passThrough ? (slide.advanceAfter ?? 0) : slide.advanceAfter;
     if (ms == null || ms < 0) return;
+    // In-between slides hand off immediately: wait only until the next slide (or its Morph)
+    // is pre-built, so the hand-off is as smooth as a click.
+    if (slide.passThrough && nextSlide && (!prefetched || (canArm && armed !== armKey))) return;
     const t = setTimeout(() => next(), ms);
     return () => clearTimeout(t);
-  }, [slide, trans, playing, ended, step, steps.length, next]);
+  }, [slide, trans, playing, ended, step, steps.length, next, prefetched, canArm, armed, armKey, nextSlide]);
 
   // ---------- Keyboard ----------
   const typed = useRef('');

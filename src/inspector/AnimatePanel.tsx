@@ -3,7 +3,8 @@ import { Play, Trash2, ChevronUp, ChevronDown, Plus } from 'lucide-react';
 import type { Animation, Direction, TransitionType, SlideElement } from '../model/types';
 import { useEditor, select } from '../store/editor';
 import { findDeep } from '../model/groupGeom';
-import { Section, Row, PopUp, NumberField, Segmented, Slider } from '../ui/controls';
+import { Section, Row, PopUp, NumberField, Segmented, Slider, Switch } from '../ui/controls';
+import { isTyping, typingOpts, typingDuration } from '../engine/typing';
 import { TRANSITIONS } from '../engine/transitions';
 import { ENTRANCE_EFFECTS, EXIT_EFFECTS, EMPHASIS_EFFECTS, effectLabel } from '../engine/animations';
 import * as C from '../editor/commands';
@@ -102,11 +103,13 @@ function TransitionPanel() {
       )}
       <Section title="Advance">
         <Row label="Start">
-          <PopUp<string> value={slide.advanceAfter == null ? 'click' : 'auto'} onChange={(v) => C.updateDeck((d) => { const s = d.slides.find((x) => x.id === slide.id); if (s) s.advanceAfter = v === 'click' ? null : 5000; })}
-            options={[{ value: 'click', label: 'On Click' }, { value: 'auto', label: 'Automatically' }]} />
+          <PopUp<string> value={slide.passThrough ? 'through' : slide.advanceAfter == null ? 'click' : 'auto'}
+            onChange={(v) => C.updateDeck((d) => { const s = d.slides.find((x) => x.id === slide.id); if (!s) return; s.passThrough = v === 'through' || undefined; s.advanceAfter = v === 'click' ? null : v === 'through' ? 0 : 5000; })}
+            options={[{ value: 'click', label: 'On Click' }, { value: 'auto', label: 'Automatically' }, 'sep', { value: 'through', label: 'In-Between Slide' }]} />
         </Row>
+        {slide.passThrough && <div className="insp-note">Plays its transition and builds without waiting for clicks, then goes straight on to the next slide. Chain several for a longer sequence; one click goes from the slide before to the next normal slide.</div>}
         {slide.advanceAfter != null && (
-          <Row label="After">
+          <Row label={slide.passThrough ? 'Hold for' : 'After'}>
             <NumberField value={sec(slide.advanceAfter)} min={0} max={600} step={0.5} precision={1} unit="s" width={74}
               onChange={(v) => C.updateDeck((d) => { const s = d.slides.find((x) => x.id === slide.id); if (s) s.advanceAfter = Math.round(v * 1000); }, { key: 'adv' })} />
           </Row>
@@ -156,6 +159,7 @@ function AnimEditor({ a }: { a: Animation }) {
   const list = a.kind === 'entrance' ? ENTRANCE_EFFECTS : a.kind === 'exit' ? EXIT_EFFECTS : EMPHASIS_EFFECTS;
   const meta = list.find((x) => x.id === a.effect) as { dir?: boolean; amount?: { label: string; def: number; min: number; max: number; step: number } } | undefined;
   const set = (p: Partial<Animation>, key?: string) => C.updateAnimation(a.id, p, key);
+  const typing = isTyping(a);
   return (
     <div className="anim-card">
       <div className="anim-head">
@@ -168,10 +172,12 @@ function AnimEditor({ a }: { a: Animation }) {
       <Row label="Start">
         <PopUp value={a.trigger} onChange={(t) => set({ trigger: t })} options={[{ value: 'click', label: 'On Click' }, { value: 'with', label: 'With Previous' }, { value: 'after', label: 'After Previous' }]} />
       </Row>
-      <Row label="Duration">
-        <Slider value={a.duration} min={100} max={5000} step={50} onChange={(v) => set({ duration: v }, 'ad' + a.id)} />
-        <NumberField value={sec(a.duration)} min={0.05} max={60} step={0.1} precision={2} unit="s" width={70} onChange={(v) => set({ duration: Math.round(v * 1000) }, 'ad' + a.id)} />
-      </Row>
+      {typing ? <TypingOptions a={a} /> : (
+        <Row label="Duration">
+          <Slider value={a.duration} min={100} max={5000} step={50} onChange={(v) => set({ duration: v }, 'ad' + a.id)} />
+          <NumberField value={sec(a.duration)} min={0.05} max={60} step={0.1} precision={2} unit="s" width={70} onChange={(v) => set({ duration: Math.round(v * 1000) }, 'ad' + a.id)} />
+        </Row>
+      )}
       <Row label="Delay">
         <NumberField value={sec(a.delay)} min={0} max={60} step={0.1} precision={2} unit="s" width={70} onChange={(v) => set({ delay: Math.round(v * 1000) }, 'adl' + a.id)} />
       </Row>
@@ -190,11 +196,37 @@ function AnimEditor({ a }: { a: Animation }) {
           <NumberField value={a.path[a.path.length - 1].y} min={-4000} max={4000} width={78} scrub="Y" onChange={(v) => set({ path: [{ x: a.path![a.path!.length - 1].x, y: v }] }, 'mp' + a.id)} />
         </Row>
       )}
-      <Row label="Easing">
+      {!typing && <Row label="Easing">
         <PopUp<string> value={a.easing || 'default'} onChange={(e) => set({ easing: e === 'default' ? undefined : (e as Animation['easing']) })}
           options={[{ value: 'default', label: 'Default' }, { value: 'smooth', label: 'Ease In & Out' }, { value: 'easeOut', label: 'Ease Out' }, { value: 'easeIn', label: 'Ease In' }, { value: 'linear', label: 'Linear' }, { value: 'spring', label: 'Spring' }, { value: 'bounce', label: 'Bounce' }]} />
-      </Row>
+      </Row>}
     </div>
+  );
+}
+
+/** Settings for the Typing build: speed, rhythm, cursor, letter/word reveal. */
+function TypingOptions({ a }: { a: Animation }) {
+  const el = useEditor((s) => { const sl = s.deck?.slides.find((x) => x.id === s.slideId); return sl ? findDeep(sl.elements, a.elementId) : undefined; });
+  const o = typingOpts(a);
+  const set = (p: Partial<Animation>, key?: string) => C.updateAnimation(a.id, p, key);
+  const hasText = el?.type === 'text' || (el?.type === 'shape' && !!el.text);
+  return (
+    <>
+      <Row label="Speed">
+        <Slider value={o.speed} min={2} max={80} step={1} onChange={(v) => set({ typeSpeed: v }, 'ts' + a.id)} />
+        <NumberField value={o.speed} min={1} max={400} step={1} precision={0} unit="/s" width={70} onChange={(v) => set({ typeSpeed: v }, 'ts' + a.id)} />
+      </Row>
+      <Row label="Reveal">
+        <Segmented<string> full value={o.unit} onChange={(v) => set({ typeUnit: v as 'char' | 'word' })} options={[{ value: 'char', label: 'Letters' }, { value: 'word', label: 'Words' }]} />
+      </Row>
+      <Row label="Rhythm">
+        <Segmented<string> full value={o.human ? 'human' : 'steady'} onChange={(v) => set({ typeHuman: v === 'human' })} options={[{ value: 'human', label: 'Natural' }, { value: 'steady', label: 'Steady' }]} />
+      </Row>
+      <Row label="Cursor"><Switch checked={o.cursor} onChange={(v) => set({ typeCursor: v })} /><span className="label-2 small">Blinking text cursor</span></Row>
+      <div className="insp-cap">
+        {hasText ? `Types for about ${sec(typingDuration(a, el))} s. Speed is in characters per second.` : 'Typing needs a text box or a shape with text; other objects wipe in.'}
+      </div>
+    </>
   );
 }
 

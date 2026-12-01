@@ -289,6 +289,11 @@ export interface Animation {
   /** Motion path: list of points relative to element center (slide px). */
   path?: { x: number; y: number }[];
   easing?: 'smooth' | 'linear' | 'easeIn' | 'easeOut' | 'bounce' | 'spring';
+  /** Typing build: characters per second, human rhythm, blinking cursor, reveal unit. */
+  typeSpeed?: number;
+  typeHuman?: boolean;
+  typeCursor?: boolean;
+  typeUnit?: 'char' | 'word';
 }
 
 export interface Slide {
@@ -302,6 +307,9 @@ export interface Slide {
   layout?: string;
   /** Auto-advance after N ms (null = only on click). */
   advanceAfter?: number | null;
+  /** In-between slide: plays its transition and builds without waiting for clicks, then moves on
+   *  (after `advanceAfter` ms, default 0). Chains of them play straight through. */
+  passThrough?: boolean;
   section?: string | null;
 }
 

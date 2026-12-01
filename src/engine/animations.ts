@@ -1,6 +1,7 @@
 import type { Animation, Slide, SlideElement, Direction } from '../model/types';
 import { CSS_EASINGS } from './easing';
 import { collectIds, findDeep } from '../model/groupGeom';
+import { isTyping, typingDuration } from './typing';
 
 // Builds use the independent CSS transform properties (translate / scale / rotate)
 // so they compose in slide space on top of an element's own rotation/flip
@@ -14,7 +15,7 @@ export const ENTRANCE_EFFECTS: { id: string; label: string; dir?: boolean }[] = 
   { id: 'floatIn', label: 'Float In', dir: true }, { id: 'rise', label: 'Rise Up' }, { id: 'zoom', label: 'Zoom' },
   { id: 'growTurn', label: 'Grow & Turn' }, { id: 'wipe', label: 'Wipe', dir: true }, { id: 'split', label: 'Split', dir: true },
   { id: 'wheel', label: 'Circle' }, { id: 'pop', label: 'Pop' }, { id: 'bounce', label: 'Bounce' },
-  { id: 'drop', label: 'Drop' }, { id: 'spinIn', label: 'Spin In' }, { id: 'blur', label: 'Blur' }, { id: 'typewriter', label: 'Typewriter' },
+  { id: 'drop', label: 'Drop' }, { id: 'spinIn', label: 'Spin In' }, { id: 'blur', label: 'Blur' }, { id: 'typewriter', label: 'Typing' },
 ];
 export const EXIT_EFFECTS: { id: string; label: string; dir?: boolean }[] = [
   { id: 'disappear', label: 'Disappear' }, { id: 'fadeOut', label: 'Fade Out' }, { id: 'flyOut', label: 'Fly Out', dir: true },
@@ -129,7 +130,7 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
 export interface Step {
   /** True for the auto-played step at slide start (no click needed). */
   auto: boolean;
-  items: { anim: Animation; start: number }[];
+  items: { anim: Animation; start: number; duration: number }[];
   duration: number;
 }
 
@@ -141,7 +142,7 @@ export function buildSteps(slide: Slide): Step[] {
   let prevStart = 0, prevEnd = 0;
   anims.forEach((a, i) => {
     const repeat = Math.max(1, a.repeat || 1);
-    const dur = a.duration * repeat;
+    const dur = (isTyping(a) ? typingDuration(a, findDeep(slide.elements, a.elementId)) : a.duration) * repeat;
     if (a.trigger === 'click' || !cur) {
       cur = { auto: a.trigger !== 'click' && i === 0, items: [], duration: 0 };
       steps.push(cur);
@@ -152,7 +153,7 @@ export function buildSteps(slide: Slide): Step[] {
     if (a.trigger === 'with') start = prevStart + a.delay;
     else if (a.trigger === 'after') start = prevEnd + a.delay;
     else start = a.delay;
-    cur.items.push({ anim: a, start });
+    cur.items.push({ anim: a, start, duration: dur });
     prevStart = start; prevEnd = start + dur;
     cur.duration = Math.max(cur.duration, start + dur);
   });
@@ -169,7 +170,7 @@ export function stateAfter(slide: Slide, steps: Step[], done: number): BuildStat
   first.forEach((a, id) => { if (a.kind === 'entrance') hidden.add(id); });
   const persist = new Map<string, Persist>();
   for (let i = 0; i < Math.min(done, steps.length); i++) {
-    const sorted = [...steps[i].items].sort((x, y) => (x.start + x.anim.duration) - (y.start + y.anim.duration));
+    const sorted = [...steps[i].items].sort((x, y) => (x.start + x.duration) - (y.start + y.duration));
     for (const { anim } of sorted) {
       if (anim.kind === 'entrance') hidden.delete(anim.elementId);
       else if (anim.kind === 'exit') hidden.add(anim.elementId);

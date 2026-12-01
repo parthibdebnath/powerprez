@@ -1,5 +1,5 @@
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
-import { Plus, EyeOff, Sparkles, Blend } from 'lucide-react';
+import { Plus, EyeOff, Sparkles, Blend, FastForward } from 'lucide-react';
 import type { Slide, Theme } from '../model/types';
 import { useEditor, setSlide } from '../store/editor';
 import { SlideThumb } from '../render/SlideView';
@@ -72,6 +72,7 @@ const Item = memo(function Item({ slide, index, theme, W, H, height, active, sel
         <span>{index + 1}</span>
         {t === 'morph' && <span className="nav-badge" title="Morph"><Blend size={10} strokeWidth={2.4} /></span>}
         {t !== 'none' && t !== 'morph' && <span className="nav-badge" title={'Transition: ' + t}><Sparkles size={10} strokeWidth={2.4} /></span>}
+        {slide.passThrough && <span className="nav-badge" title="In-between slide (plays straight through)"><FastForward size={10} strokeWidth={2.4} /></span>}
         {slide.hidden && <span className="nav-badge" title="Skipped"><EyeOff size={10} strokeWidth={2.4} /></span>}
       </div>
       <div className="nav-thumb">

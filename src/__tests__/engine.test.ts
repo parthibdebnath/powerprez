@@ -174,3 +174,27 @@ describe('model', () => {
     }
   });
 });
+
+describe('typing build', () => {
+  it('extracts text in reveal order', async () => {
+    const { plainText } = await import('../engine/typing');
+    expect(plainText('<p>Hi <b>there</b></p><p>A &amp; B</p>')).toBe('Hi there\nA & B');
+  });
+  it('schedules characters monotonically at the chosen speed', async () => {
+    const { typingSchedule } = await import('../engine/typing');
+    const a = makeAnimation('t', 'entrance', 'typewriter', { typeSpeed: 10, typeHuman: false });
+    const s = typingSchedule('hello world', a);
+    expect(s.length).toBe(11);
+    for (let i = 1; i < s.length; i++) expect(s[i]).toBeGreaterThan(s[i - 1]);
+    expect(s[10]).toBeCloseTo(1000);
+    const w = typingSchedule('hello world', { ...a, typeUnit: 'word' });
+    expect(w[0]).toBe(w[4]); expect(w[6]).toBeGreaterThan(w[4]);
+  });
+  it('natural rhythm is deterministic and steps use the text-based duration', () => {
+    const el = makeText('Hello, world. This is typed.', { id: 't' });
+    const s: Slide = { ...makeSlide('blank', 1920, 1080, THEMES[0]), elements: [el], animations: [makeAnimation('t', 'entrance', 'typewriter', { typeSpeed: 20 })] };
+    const d1 = buildSteps(s)[0].duration, d2 = buildSteps(s)[0].duration;
+    expect(d1).toBe(d2);
+    expect(d1).toBeGreaterThan(900); expect(d1).toBeLessThan(4000);
+  });
+});
