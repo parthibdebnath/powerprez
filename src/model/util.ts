@@ -1,4 +1,5 @@
 import type { Theme, ThemeColorKey } from './types';
+import { fontStack } from './fonts';
 
 const ALPHA = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export function uid(len = 10): string {
@@ -33,6 +34,8 @@ export function resolveColor(c: string | undefined | null, theme: Theme): string
   return rgbaToCss([rgba[0], rgba[1], rgba[2], rgba[3] * (Number(alpha) / 100)]);
 }
 
+export { fontStack };
+
 export function resolveFont(f: string | undefined, theme: Theme): string {
   if (!f) return fontStack(theme.fonts.body);
   if (f === '@heading') return fontStack(theme.fonts.heading);
@@ -40,10 +43,6 @@ export function resolveFont(f: string | undefined, theme: Theme): string {
   return fontStack(f);
 }
 
-export function fontStack(name: string): string {
-  const generic = /mono/i.test(name) ? 'ui-monospace, monospace' : /serif|playfair|lora|fraunces|merriweather|georgia|times/i.test(name) && !/sans/i.test(name) ? 'Georgia, serif' : 'system-ui, sans-serif';
-  return `"${name}", ${generic}`;
-}
 
 const colorCache = new Map<string, RGBA>();
 let ctx: CanvasRenderingContext2D | null = null;

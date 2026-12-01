@@ -3,7 +3,8 @@ import type { ThemeColorKey } from '../model/types';
 import { useEditor, update } from '../store/editor';
 import { Section, Row, PopUp, Segmented, Switch } from '../ui/controls';
 import { ColorWell } from '../ui/ColorPicker';
-import { THEMES, FONTS, fontLabel } from '../model/themes';
+import { THEMES, fontLabel } from '../model/themes';
+import { fontMenuOptions } from './fontOptions';
 import { SlideThumb } from '../render/SlideView';
 import { makeSlide } from '../model/defaults';
 import * as C from '../editor/commands';
@@ -52,7 +53,7 @@ export function DocumentPanel() {
       <Section title="Theme Fonts" defaultOpen={false}>
         {(['heading', 'body'] as const).map((k) => (
           <Row key={k} label={k === 'heading' ? 'Headings' : 'Body'}>
-            <PopUp<string> value={theme.fonts[k]} options={FONTS.map((f) => ({ value: f.name, label: f.label }))}
+            <PopUp<string> value={theme.fonts[k]} options={fontMenuOptions()}
               renderLabel={(v) => <span style={{ fontFamily: resolveFont(v || '', theme) }}>{fontLabel(v || '')}</span>}
               onChange={(f) => update((d) => { d.theme.fonts[k] = f; })} />
           </Row>

@@ -1,24 +1,2 @@
-import '@fontsource-variable/dm-sans/wght.css';
-import '@fontsource-variable/dm-sans/wght-italic.css';
-import '@fontsource-variable/fraunces/wght.css';
-import '@fontsource-variable/fraunces/wght-italic.css';
-import '@fontsource-variable/inter/wght.css';
-import '@fontsource-variable/inter/wght-italic.css';
-import '@fontsource-variable/jetbrains-mono/wght.css';
-import '@fontsource-variable/jetbrains-mono/wght-italic.css';
-import '@fontsource-variable/lora/wght.css';
-import '@fontsource-variable/lora/wght-italic.css';
-import '@fontsource-variable/montserrat/wght.css';
-import '@fontsource-variable/montserrat/wght-italic.css';
-import '@fontsource-variable/nunito/wght.css';
-import '@fontsource-variable/nunito/wght-italic.css';
-import '@fontsource-variable/playfair-display/wght.css';
-import '@fontsource-variable/playfair-display/wght-italic.css';
-import '@fontsource-variable/raleway/wght.css';
-import '@fontsource-variable/raleway/wght-italic.css';
-import '@fontsource-variable/source-serif-4/wght.css';
-import '@fontsource-variable/source-serif-4/wght-italic.css';
-import '@fontsource-variable/oswald/wght.css';
-import '@fontsource-variable/outfit/wght.css';
-import '@fontsource-variable/space-grotesk/wght.css';
-import '@fontsource/bebas-neue/400.css';
+// All slide fonts are bundled; see src/model/fonts.json and scripts/gen-fonts.mjs.
+import './fonts.css';

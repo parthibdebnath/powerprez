@@ -58,25 +58,4 @@ export const THEMES: Theme[] = [
 
 export const THEME_MAP = Object.fromEntries(THEMES.map((x) => [x.id, x]));
 
-export const FONTS: { name: string; label: string; category: 'sans' | 'serif' | 'mono' | 'display' }[] = [
-  { name: 'Inter Variable', label: 'Inter', category: 'sans' },
-  { name: 'DM Sans Variable', label: 'DM Sans', category: 'sans' },
-  { name: 'Outfit Variable', label: 'Outfit', category: 'sans' },
-  { name: 'Space Grotesk Variable', label: 'Space Grotesk', category: 'sans' },
-  { name: 'Montserrat Variable', label: 'Montserrat', category: 'sans' },
-  { name: 'Nunito Variable', label: 'Nunito', category: 'sans' },
-  { name: 'Raleway Variable', label: 'Raleway', category: 'sans' },
-  { name: 'Oswald Variable', label: 'Oswald', category: 'display' },
-  { name: 'Bebas Neue', label: 'Bebas Neue', category: 'display' },
-  { name: 'Playfair Display Variable', label: 'Playfair Display', category: 'serif' },
-  { name: 'Fraunces Variable', label: 'Fraunces', category: 'serif' },
-  { name: 'Lora Variable', label: 'Lora', category: 'serif' },
-  { name: 'Source Serif 4 Variable', label: 'Source Serif', category: 'serif' },
-  { name: 'JetBrains Mono Variable', label: 'JetBrains Mono', category: 'mono' },
-];
-
-export function fontLabel(name: string): string {
-  if (name === '@heading') return 'Heading Font';
-  if (name === '@body') return 'Body Font';
-  return FONTS.find((f) => f.name === name)?.label ?? name.replace(/ Variable$/, '');
-}
+export { FONTS, fontLabel } from './fonts';

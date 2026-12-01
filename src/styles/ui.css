@@ -21,6 +21,7 @@
 .menu-label { flex: 1; }
 .menu-shortcut { color: var(--label-2); padding-left: 24px; font-size: 13px; letter-spacing: .06em; }
 .menu-chev { color: var(--label-2); margin-left: 16px; margin-right: -4px; }
+.menu-hint { font-size: 11px; letter-spacing: 0; }
 .menu-sep { height: 1px; background: var(--separator); margin: 5px 8px; }
 .menu-header { font-size: 11px; font-weight: 600; color: var(--label-2); padding: 6px 10px 3px; }
 

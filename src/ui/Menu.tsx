@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { Check, ChevronRight } from 'lucide-react';
 import { isMac } from '../model/util';
 
 export type MenuItem =
-  | { label: string; shortcut?: string; action?: () => void; disabled?: boolean; checked?: boolean; submenu?: MenuItem[]; icon?: ReactNode; danger?: boolean; hidden?: boolean; keep?: boolean }
+  | { label: string; shortcut?: string; action?: () => void; disabled?: boolean; checked?: boolean; submenu?: MenuItem[]; icon?: ReactNode; danger?: boolean; hidden?: boolean; keep?: boolean; hint?: string; style?: CSSProperties }
   | { header: string }
   | 'sep'
   | null
@@ -143,7 +143,8 @@ export function MenuList({ items, x, y, onClose, minWidth = 200, anchorRight, in
             >
               {hasChecks && <span className="menu-check">{m.checked ? <Check size={13} strokeWidth={2.6} /> : null}</span>}
               {hasIcons && <span className="menu-icon">{m.icon}</span>}
-              <span className="menu-label">{m.label}</span>
+              <span className="menu-label" style={m.style}>{m.label}</span>
+              {m.hint && <span className="menu-shortcut menu-hint">{m.hint}</span>}
               {m.shortcut && <span className="menu-shortcut">{formatShortcut(m.shortcut)}</span>}
               {m.submenu && <ChevronRight className="menu-chev" size={13} strokeWidth={2.2} />}
             </div>

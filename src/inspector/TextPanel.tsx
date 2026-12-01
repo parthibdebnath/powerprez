@@ -6,6 +6,7 @@ import { Section, Row, PopUp, NumberField, Segmented, ToggleGroup, Slider } from
 import { ColorWell } from '../ui/ColorPicker';
 import { useTheme } from './shared';
 import { FONTS, fontLabel } from '../model/themes';
+import { fontMenuOptions } from './fontOptions';
 import * as C from '../editor/commands';
 import { execFormat, applyInlineStyle, getActiveEditor, onEditorSelection, selectionFormat } from '../editor/TextEditor';
 import { listTypeOf } from '../editor/textOps';
@@ -39,7 +40,7 @@ export function TextPanel({ els }: { els: SlideElement[] }) {
     { value: '@heading', label: `Heading — ${fontLabel(theme.fonts.heading)}` },
     { value: '@body', label: `Body — ${fontLabel(theme.fonts.body)}` },
     'sep' as const,
-    ...FONTS.map((f) => ({ value: f.name, label: f.label })),
+    ...fontMenuOptions(),
   ];
   const curFamily = sf ? (FONTS.find((f) => resolveFont(f.name, theme).startsWith(`"${sf.fontFamily}"`))?.name ?? st.fontFamily) : st.fontFamily;
 

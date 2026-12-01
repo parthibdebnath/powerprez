@@ -5,6 +5,7 @@ import type { Deck } from '../model/types';
 import { Player, type PlayerControl, type PlayerState } from './Player';
 import { SlideThumb } from '../render/SlideView';
 import { preloadDeckAssets, assetUrlSync } from '../io/db';
+import { loadDeckFonts } from '../render/fontLoad';
 import { useEditor, toast } from '../store/editor';
 import { appUrl } from '../router';
 
@@ -20,6 +21,7 @@ export const channelName = (id: string) => `pp-present-${id}`;
 
 /** Decode every image of the deck so the first transition never stutters. */
 export async function warmUp(deck: Deck) {
+  const fonts = loadDeckFonts(deck);
   await preloadDeckAssets(deck);
   const imgs = Object.values(deck.assets).filter((a) => a.mime.startsWith('image/'));
   await Promise.all(imgs.map((a) => {
@@ -29,6 +31,7 @@ export async function warmUp(deck: Deck) {
     i.src = u;
     return i.decode().catch(() => null);
   }));
+  await fonts;
   await document.fonts.ready;
 }
 

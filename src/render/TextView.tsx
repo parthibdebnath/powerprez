@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 import type { TextBody, Theme } from '../model/types';
+import { useFontEpoch } from './fontLoad';
 import { resolveColor, resolveFont } from '../model/util';
 
 export function textBoxStyle(body: TextBody, w: number, h: number, inset?: [number, number, number, number]): CSSProperties {
@@ -53,6 +54,7 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
   const ref = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
   const shrink = body.autofit === 'shrink';
+  const fontEpoch = useFontEpoch();
 
   useLayoutEffect(() => {
     if (!shrink) { if (fit !== 1) setFit(1); return; }
@@ -75,7 +77,7 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
     }
     el.style.zoom = s === 1 ? '' : String(s); // keep in sync with what React renders
     if (Math.abs(s - fit) > 0.005) setFit(s);
-  }, [shrink, body.html, body.style, body.padding, w, h, inset]); // eslint-disable-line
+  }, [shrink, body.html, body.style, body.padding, w, h, inset, shrink && fontEpoch]); // eslint-disable-line
 
   const style = textContentStyle(body, theme);
   if (fit !== 1) {

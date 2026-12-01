@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { openMenu, type MenuItem } from './Menu';
 import { clamp } from '../model/util';
@@ -136,19 +136,24 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
 
 // ---------------- Pop-up button (NSPopUpButton) ----------------
 
+export type PopUpOption<T> = { value: T; label: string; icon?: ReactNode; disabled?: boolean; hint?: string; style?: CSSProperties } | 'sep' | { header: string } | { label: string; submenu: PopUpOption<T>[] };
+
 export function PopUp<T extends string | number>({ value, options, onChange, width, placeholder, renderLabel, title }: {
-  value: T | null; options: ({ value: T; label: string; icon?: ReactNode; disabled?: boolean } | 'sep' | { header: string })[];
+  value: T | null; options: PopUpOption<T>[];
   onChange: (v: T) => void; width?: number | string; placeholder?: string; renderLabel?: (v: T | null) => ReactNode; title?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const cur = options.find((o) => typeof o === 'object' && 'value' in o && o.value === value) as { label: string; icon?: ReactNode } | undefined;
   const open = () => {
     const r = ref.current!.getBoundingClientRect();
-    const items: MenuItem[] = options.map((o) => {
+    const has = (o: PopUpOption<T>): boolean => typeof o === 'object' && ('submenu' in o ? o.submenu.some(has) : 'value' in o && o.value === value);
+    const toItems = (opts: PopUpOption<T>[]): MenuItem[] => opts.map((o) => {
       if (o === 'sep') return 'sep';
       if ('header' in o) return o;
-      return { label: o.label, icon: o.icon, checked: o.value === value, disabled: o.disabled, action: () => onChange(o.value) };
+      if ('submenu' in o) return { label: o.label, checked: has(o), submenu: toItems(o.submenu) };
+      return { label: o.label, icon: o.icon, checked: o.value === value, disabled: o.disabled, hint: o.hint, style: o.style, action: () => onChange(o.value) };
     });
+    const items = toItems(options);
     openMenu(items, r.left - 4, r.bottom + 3, { minWidth: Math.max(r.width + 8, 140) });
   };
   return (
