@@ -1,5 +1,5 @@
 import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Slide, SlideElement, Theme, MorphMode, ShapeElement, ImageElement, LineElement, ChartElement, TextBody, Fill } from '../model/types';
+import type { Slide, SlideElement, Theme, MorphMode, ShapeElement, ImageElement, LineElement, ChartElement, TextBody, Fill, Shadow } from '../model/types';
 import { matchElements, textOf } from './match';
 import {
   boxOf, lerpBox, boxTransform, paintOf, paintsCompatible, alignPaints, lerpPaint, strokeOf, lerpStroke,
@@ -12,7 +12,7 @@ import { ChartView } from '../render/ChartView';
 import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
 import { dashArray, linearEndpoints } from '../render/fill';
-import { lerp, clamp, mixColor, resolveColor } from '../model/util';
+import { lerp, clamp, mixColor, resolveColor, parseColor } from '../model/util';
 
 // ============================================================================
 // Morph transition.
@@ -109,7 +109,7 @@ function measureTokens(root: HTMLElement, elId: string, mode: MorphMode, W: numb
       const cs = getComputedStyle(parent);
       const zoom = Number((cs as unknown as { zoom: string }).zoom) || 1;
       st = {
-        css: `font-family:${cs.fontFamily};font-size:${parseFloat(cs.fontSize) * (zoom === 1 ? 1 : zoom)}px;font-weight:${cs.fontWeight};font-style:${cs.fontStyle};letter-spacing:${cs.letterSpacing};text-transform:${cs.textTransform};text-decoration:${cs.textDecorationLine};font-variation-settings:${cs.fontVariationSettings};font-feature-settings:${cs.fontFeatureSettings}`,
+        css: `font-family:${cs.fontFamily};font-size:${parseFloat(cs.fontSize) * (zoom === 1 ? 1 : zoom)}px;font-weight:${cs.fontWeight};font-style:${cs.fontStyle};letter-spacing:${cs.letterSpacing};text-transform:${cs.textTransform};text-decoration:${cs.textDecorationLine};text-shadow:${zoom === 1 ? cs.textShadow : cs.textShadow.replace(/(-?[\d.]+)px/g, (_, n) => `${parseFloat(n) * zoom}px`)};font-variation-settings:${cs.fontVariationSettings};font-feature-settings:${cs.fontFeatureSettings}`,
         color: cs.color,
       };
       styleCache.set(parent, st);
@@ -478,11 +478,11 @@ function ReactiveLerp({ a, b, theme, frameRef }: { a: LineElement | ChartElement
         ...a, w: s.w, h: s.h, x1: lerp(a.x1, b.x1, e), y1: lerp(a.y1, b.y1, e), x2: lerp(a.x2, b.x2, e), y2: lerp(a.y2, b.y2, e),
         curve: lerp(a.curve, b.curve, e), startArrow: e < 0.5 ? a.startArrow : b.startArrow, endArrow: e < 0.5 ? a.endArrow : b.endArrow,
         stroke: { color: mixColor(resolveColor(a.stroke.color, theme), resolveColor(b.stroke.color, theme), e), width: lerp(a.stroke.width, b.stroke.width, e), dash: e < 0.5 ? a.stroke.dash : b.stroke.dash },
-        rot: 0, flipH: false, flipV: false, shadow: e < 0.5 ? a.shadow : b.shadow,
+        rot: 0, flipH: false, flipV: false, shadow: lerpShadowEl(a.shadow, b.shadow, e, theme),
       });
     } else if (a.type === 'chart' && b.type === 'chart') {
       setEl({
-        ...b, w: s.w, h: s.h, rot: 0,
+        ...b, w: s.w, h: s.h, rot: 0, shadow: lerpShadowEl(a.shadow, b.shadow, e, theme),
         series: b.series.map((sb, i) => ({ ...sb, values: sb.values.map((v, j) => lerp(a.series[i]?.values[j] ?? 0, v, e)) })),
         options: { ...b.options, fontSize: lerp(a.options.fontSize, b.options.fontSize, e) },
       });
@@ -493,6 +493,12 @@ function ReactiveLerp({ a, b, theme, frameRef }: { a: LineElement | ChartElement
 
 function chartsCompatible(a: ChartElement, b: ChartElement) {
   return a.chartType === b.chartType && a.categories.length === b.categories.length && a.series.length === b.series.length;
+}
+
+/** Shadow halfway between two elements' shadows; a missing side is the other's, fully transparent. */
+function lerpShadowEl(a: Shadow | null | undefined, b: Shadow | null | undefined, e: number, theme: Theme): Shadow | null {
+  const sh = lerpShadow(shadowOf(a, theme, b), shadowOf(b, theme, a), e);
+  return sh && parseColor(sh.color)[3] > 0.003 ? sh : null;
 }
 
 /** A matched pair. */
@@ -512,6 +518,14 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
   else content = 'generic';
   const genericSingle = content === 'generic' && sameJson({ ...a, x: 0, y: 0, w: 0, h: 0, rot: 0, id: 0, name: 0, opacity: 0 }, { ...b, x: 0, y: 0, w: 0, h: 0, rot: 0, id: 0, name: 0, opacity: 0 });
   const geomOn = textish(a) && textish(b) && (ga || gb);
+  // Shadows the content layers don't draw themselves: glyph shadows of fill-less text, and images.
+  // Interpolated (fading in/out when only one side has one) instead of popping.
+  const shPlan = useMemo(() => {
+    const mode = content === 'image' ? 'filter' : content === 'text' && !geomOn ? 'text' : null;
+    if (!mode || (!a.shadow && !b.shadow)) return null;
+    const s1 = shadowOf(a.shadow, theme, b.shadow), s2 = shadowOf(b.shadow, theme, a.shadow);
+    return { mode, s1, s2 };
+  }, [a, b, theme, content, geomOn]);
 
   useFrame((e) => {
     const s = lerpBox(bA, bB, e);
@@ -531,6 +545,11 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
       node.style.transform = boxTransform(s);
       node.style.width = s.w + 'px'; node.style.height = s.h + 'px';
       contentFrame.current?.(s, e);
+    }
+    if (shPlan) {
+      const sh = lerpShadow(shPlan.s1, shPlan.s2, e);
+      if (shPlan.mode === 'filter') node.style.filter = shadowCssFilter(sh);
+      else node.style.textShadow = sh && parseColor(sh.color)[3] > 0.003 ? `${sh.x}px ${sh.y}px ${sh.blur / 2}px ${sh.color}` : 'none';
     }
     if (tokenText) {
       const rotOnly = `translate(${s.x}px,${s.y}px)`;
