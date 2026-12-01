@@ -614,6 +614,15 @@ export function setList(type: 'none' | 'ul' | 'ol') {
   });
 }
 
+/** Google Slides' Clear Formatting (Ctrl+\\) for whole selected boxes: drop inline styling. */
+export function clearFormatting() {
+  const props = ['fontFamily', 'fontSize', 'fontWeight', 'italic', 'underline', 'strike', 'color', 'letterSpacing', 'textTransform'];
+  updateElements(S().selection, (e) => {
+    const t = e.type === 'text' ? e.text : e.type === 'shape' ? e.text : null;
+    if (t) t.html = stripInline(t.html, props).replace(/<\/?(sup|sub)>/gi, '');
+  });
+}
+
 // ---------------- Format painter ----------------
 
 let styleClip: Partial<SlideElement> | null = null;

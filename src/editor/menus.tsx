@@ -116,7 +116,7 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
     },
     {
       title: 'Insert', items: () => [
-        { label: 'New Slide', shortcut: 'Mod+Shift+N', action: () => C.addSlide() },
+        { label: 'New Slide', shortcut: 'Mod+M', action: () => C.addSlide() },
         { label: 'New Slide with Layout', submenu: layoutSubmenu(false) },
         'sep',
         { label: 'Text Box', shortcut: 'Mod+Shift+T', action: C.insertTextBox },
@@ -138,7 +138,7 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
       title: 'Slide', items: () => {
         const cur = currentSlide();
         return [
-          { label: 'New Slide', shortcut: 'Mod+Shift+N', action: () => C.addSlide() },
+          { label: 'New Slide', shortcut: 'Mod+M', action: () => C.addSlide() },
           { label: 'Duplicate Slide', shortcut: 'Mod+Shift+D', action: () => C.duplicateSlides() },
           { label: 'Delete Slide', action: () => C.deleteSlides() },
           { label: cur?.hidden ? 'Unskip Slide' : 'Skip Slide', action: () => C.toggleSlideHidden() },
@@ -159,17 +159,18 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
         { label: 'Italic', shortcut: 'Mod+I', action: textCmd('italic') },
         { label: 'Underline', shortcut: 'Mod+U', action: textCmd('underline') },
         { label: 'Strikethrough', shortcut: 'Mod+Shift+X', action: textCmd('strikeThrough') },
-        { label: 'Superscript', shortcut: 'Mod+Shift+=', disabled: !getActiveEditor(), action: () => execFormat('superscript') },
-        { label: 'Subscript', shortcut: 'Mod+Alt+=', disabled: !getActiveEditor(), action: () => execFormat('subscript') },
+        { label: 'Superscript', shortcut: 'Mod+.', disabled: !getActiveEditor(), action: () => execFormat('superscript') },
+        { label: 'Subscript', shortcut: 'Mod+,', disabled: !getActiveEditor(), action: () => execFormat('subscript') },
         'sep',
         { label: 'Bigger', shortcut: 'Mod+Shift+.', action: () => fontSizeStep(1) },
         { label: 'Smaller', shortcut: 'Mod+Shift+,', action: () => fontSizeStep(-1) },
         'sep',
-        { label: 'Align Text', submenu: (['left', 'center', 'right', 'justify'] as const).map((a) => ({ label: a[0].toUpperCase() + a.slice(1), action: () => (getActiveEditor() ? execFormat({ left: 'justifyLeft', center: 'justifyCenter', right: 'justifyRight', justify: 'justifyFull' }[a]) : C.setTextStyle({ align: a })) })) },
-        { label: 'Bulleted List', shortcut: 'Mod+Shift+7', action: () => (getActiveEditor() ? execFormat('insertUnorderedList') : C.setList('ul')) },
-        { label: 'Numbered List', shortcut: 'Mod+Shift+8', action: () => (getActiveEditor() ? execFormat('insertOrderedList') : C.setList('ol')) },
+        { label: 'Align Text', submenu: (['left', 'center', 'right', 'justify'] as const).map((a) => ({ label: a[0].toUpperCase() + a.slice(1), shortcut: `Mod+Shift+${{ left: 'L', center: 'E', right: 'R', justify: 'J' }[a]}`, action: () => (getActiveEditor() ? execFormat({ left: 'justifyLeft', center: 'justifyCenter', right: 'justifyRight', justify: 'justifyFull' }[a]) : C.setTextStyle({ align: a })) })) },
+        { label: 'Bulleted List', shortcut: 'Mod+Shift+8', action: () => (getActiveEditor() ? execFormat('insertUnorderedList') : C.setList('ul')) },
+        { label: 'Numbered List', shortcut: 'Mod+Shift+7', action: () => (getActiveEditor() ? execFormat('insertOrderedList') : C.setList('ol')) },
         { label: 'No List', action: () => C.setList('none') },
         'sep',
+        { label: 'Clear Formatting', shortcut: 'Mod+\\', action: () => (getActiveEditor() ? execFormat('removeFormat') : C.clearFormatting()) },
         { label: 'Copy Style', shortcut: 'Mod+Alt+C', action: C.copyStyle },
         { label: 'Paste Style', shortcut: 'Mod+Alt+V', action: C.pasteStyle },
       ],
@@ -324,7 +325,7 @@ export function slideMenu(): MenuItem[] {
   const multi = s.slideSelection.length > 1;
   const cur = currentSlide();
   return [
-    { label: 'New Slide', shortcut: 'Mod+Shift+N', action: () => C.addSlide() },
+    { label: 'New Slide', shortcut: 'Mod+M', action: () => C.addSlide() },
     { label: multi ? 'Duplicate Slides' : 'Duplicate Slide', shortcut: 'Mod+Shift+D', action: () => C.duplicateSlides() },
     { label: multi ? 'Delete Slides' : 'Delete Slide', action: () => C.deleteSlides() },
     'sep',

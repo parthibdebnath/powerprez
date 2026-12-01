@@ -10,7 +10,7 @@ const CODE_KEY: Record<string, string> = {
   Period: '.', Comma: ',', BracketRight: ']', BracketLeft: '[', Equal: '=', Minus: '-', Slash: '/', Backquote: '`',
   Enter: 'Enter', NumpadEnter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Escape: 'Escape', Tab: 'Tab', Space: 'Space',
   ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', PageUp: 'PageUp', PageDown: 'PageDown',
-  NumpadAdd: '=', NumpadSubtract: '-', Quote: "'",
+  NumpadAdd: '=', NumpadSubtract: '-', Quote: "'", Backslash: '\\', Home: 'Home', End: 'End',
 };
 
 export function comboOf(e: KeyboardEvent): string {
@@ -38,6 +38,25 @@ function normalize(s: string) {
   return [...parts.sort((a, b) => order.indexOf(a) - order.indexOf(b)), key.length === 1 ? key.toUpperCase() : key].join('+');
 }
 
+// Google Slides bindings that duplicate a menu command whose menu shows another shortcut.
+// alias → the shortcut shown in the menu (older Keynote-style bindings stay as aliases too).
+const ALIASES: Record<string, string> = {
+  'Mod+Shift+N': 'Mod+M',            // new slide (Keynote)
+  'Mod+H': 'Mod+F',                  // find and replace
+  'Mod+Alt+G': 'Mod+G',              // group
+  'Mod+Alt+Shift+G': 'Mod+Shift+G',  // ungroup
+  'Mod+ArrowUp': 'Mod+]',            // bring forward
+  'Mod+ArrowDown': 'Mod+[',          // send backward
+  'Mod+Shift+ArrowUp': 'Mod+Shift+]',
+  'Mod+Shift+ArrowDown': 'Mod+Shift+[',
+  'Alt+Shift+5': 'Mod+Shift+X',      // strikethrough
+  'Mod+Shift+=': 'Mod+.',            // superscript (Keynote-ish)
+  'Mod+Alt+=': 'Mod+=',              // zoom in
+  'Mod+Alt+-': 'Mod+-',              // zoom out
+  'Mod+F5': 'Mod+Enter',             // present
+  'Mod+Shift+F5': 'Mod+Shift+Enter', // present from beginning
+};
+
 function collect(items: MenuItem[], out: Map<string, () => void>) {
   for (const it of items) {
     if (!it || it === 'sep' || 'header' in it) continue;
@@ -61,7 +80,10 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
   // Shortcuts that also work while editing text
   const map = new Map<string, () => void>();
   for (const m of menuBar()) collect(m.items(), map);
-  const textSafe = new Set(['Mod+S', 'Mod+Shift+S', 'Mod+O', 'Mod+P', 'Mod+Enter', 'Mod+Shift+Enter', 'Mod+Alt+Enter', 'Mod+Shift+.', 'Mod+Shift+,', 'Mod+=', 'Mod+-', 'Mod+0', 'Mod+Shift+N', 'Mod+/', 'Mod+Shift+7', 'Mod+Shift+8', 'Mod+Shift+X', 'Mod+K', 'Mod+Alt+I', 'Mod+F', 'Mod+Shift+=', 'Mod+Alt+=']);
+  for (const [alias, canon] of Object.entries(ALIASES)) { const f = map.get(normalize(canon)); if (f && !map.has(normalize(alias))) map.set(normalize(alias), f); }
+  const textSafe = new Set(['Mod+S', 'Mod+Shift+S', 'Mod+O', 'Mod+P', 'Mod+Enter', 'Mod+Shift+Enter', 'Mod+Alt+Enter', 'Mod+Shift+.', 'Mod+Shift+,', 'Mod+=', 'Mod+-', 'Mod+0', 'Mod+Shift+N', 'Mod+/', 'Mod+Shift+7', 'Mod+Shift+8', 'Mod+Shift+X', 'Mod+K', 'Mod+Alt+I', 'Mod+F', 'Mod+Shift+=', 'Mod+Alt+=',
+    // Google Slides text shortcuts
+    'Mod+M', 'Mod+H', 'Mod+.', 'Mod+,', 'Mod+Shift+L', 'Mod+Shift+E', 'Mod+Shift+R', 'Mod+Shift+J', 'Mod+\\', 'Alt+Shift+5', 'Mod+Alt+-', 'Mod+F5', 'Mod+Shift+F5']);
   // Let native text editing handle these while typing
   const nativeWhileTyping = new Set(['Mod+Z', 'Mod+Shift+Z', 'Mod+X', 'Mod+C', 'Mod+V', 'Mod+A', 'Mod+B', 'Mod+I', 'Mod+U', 'Mod+Shift+A']);
 
@@ -100,6 +122,30 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
       const step = (e.shiftKey ? 10 : 1) / Math.max(0.5, Math.min(1, s)) ;
       const k = e.key;
       C.nudge(k === 'ArrowLeft' ? -step : k === 'ArrowRight' ? step : 0, k === 'ArrowUp' ? -step : k === 'ArrowDown' ? step : 0);
+      return true;
+    }
+    case 'Alt+ArrowLeft': case 'Alt+ArrowRight': case 'Alt+Shift+ArrowLeft': case 'Alt+Shift+ArrowRight':
+      // Google Slides: rotate 15° (Shift: 1°)
+      if (sel.length) C.rotateBy((e.shiftKey ? 1 : 15) * (e.code === 'ArrowLeft' ? -1 : 1));
+      return true;
+    case 'Mod+ArrowUp': case 'Mod+ArrowDown': case 'Mod+Shift+ArrowUp': case 'Mod+Shift+ArrowDown': {
+      // Nothing selected (filmstrip): move the selected slides, like Google Slides.
+      const d = st.deck!;
+      const ids = st.slideSelection.length ? st.slideSelection : st.slideId ? [st.slideId] : [];
+      const idx = ids.map((id) => d.slides.findIndex((x) => x.id === id)).filter((i) => i >= 0);
+      if (!idx.length) return true;
+      const up = e.code === 'ArrowUp';
+      const to = e.shiftKey ? (up ? 0 : d.slides.length) : up ? Math.max(0, Math.min(...idx) - 1) : Math.min(d.slides.length, Math.max(...idx) + 2);
+      C.moveSlides(ids, to);
+      return true;
+    }
+    case 'Mod+D': // Google Slides: with no object selected, Ctrl+D duplicates the slide
+      if (!sel.length) C.duplicateSlides();
+      return true;
+    case 'Home': case 'End': {
+      const d = st.deck!;
+      const n = d.slides[combo === 'Home' ? 0 : d.slides.length - 1];
+      if (n) useEditor.setState({ slideId: n.id, slideSelection: [n.id], selection: [] });
       return true;
     }
     case 'PageUp': case 'PageDown': {
