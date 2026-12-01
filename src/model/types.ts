@@ -265,12 +265,12 @@ export type AnimTrigger = 'click' | 'with' | 'after';
 
 export type EntranceEffect =
   | 'appear' | 'fade' | 'flyIn' | 'floatIn' | 'rise' | 'zoom' | 'growTurn' | 'wipe'
-  | 'split' | 'wheel' | 'bounce' | 'pop' | 'blur' | 'drop' | 'spinIn' | 'typewriter';
+  | 'split' | 'wheel' | 'bounce' | 'pop' | 'blur' | 'drop' | 'spinIn' | 'typewriter' | 'genie';
 export type EmphasisEffect =
   | 'pulse' | 'spin' | 'growShrink' | 'teeter' | 'shake' | 'bounceEmph' | 'flash' | 'colorPulse' | 'transparency' | 'jiggle';
 export type ExitEffect =
   | 'disappear' | 'fadeOut' | 'flyOut' | 'floatOut' | 'sink' | 'zoomOut' | 'shrinkTurn' | 'wipeOut'
-  | 'splitOut' | 'wheelOut' | 'popOut' | 'blurOut' | 'spinOut';
+  | 'splitOut' | 'wheelOut' | 'popOut' | 'blurOut' | 'spinOut' | 'genieOut';
 
 export interface Animation {
   id: ID;
@@ -294,6 +294,8 @@ export interface Animation {
   typeHuman?: boolean;
   typeCursor?: boolean;
   typeUnit?: 'char' | 'word';
+  /** Genie: where the Dock sits along the chosen slide edge (0..1, default 0.5). */
+  dockAt?: number;
 }
 
 export interface Slide {

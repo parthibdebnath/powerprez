@@ -5,6 +5,7 @@ import { useEditor, select } from '../store/editor';
 import { findDeep } from '../model/groupGeom';
 import { Section, Row, PopUp, NumberField, Segmented, Slider, Switch } from '../ui/controls';
 import { isTyping, typingOpts, typingDuration } from '../engine/typing';
+import { isGenie } from '../engine/genie';
 import { TRANSITIONS } from '../engine/transitions';
 import { ENTRANCE_EFFECTS, EXIT_EFFECTS, EMPHASIS_EFFECTS, effectLabel } from '../engine/animations';
 import * as C from '../editor/commands';
@@ -181,7 +182,20 @@ function AnimEditor({ a }: { a: Animation }) {
       <Row label="Delay">
         <NumberField value={sec(a.delay)} min={0} max={60} step={0.1} precision={2} unit="s" width={70} onChange={(v) => set({ delay: Math.round(v * 1000) }, 'adl' + a.id)} />
       </Row>
-      {meta?.dir && <Row label="Direction"><PopUp value={a.direction} onChange={(d) => set({ direction: d })} options={DIRS} /></Row>}
+      {meta?.dir && !isGenie(a) && <Row label="Direction"><PopUp value={a.direction} onChange={(d) => set({ direction: d })} options={DIRS} /></Row>}
+      {isGenie(a) && (
+        <>
+          <Row label="Dock">
+            <PopUp value={a.direction} onChange={(d) => set({ direction: d })}
+              options={[{ value: 'down', label: 'Bottom Edge' }, { value: 'up', label: 'Top Edge' }, { value: 'left', label: 'Left Edge' }, { value: 'right', label: 'Right Edge' }] as { value: Direction; label: string }[]} />
+          </Row>
+          <Row label="Position">
+            <Slider value={Math.round((a.dockAt ?? 0.5) * 100)} min={0} max={100} step={1} onChange={(v) => set({ dockAt: v / 100 }, 'dk' + a.id)} />
+            <NumberField value={Math.round((a.dockAt ?? 0.5) * 100)} min={0} max={100} step={1} precision={0} unit="%" width={64} onChange={(v) => set({ dockAt: v / 100 }, 'dk' + a.id)} />
+          </Row>
+          <div className="insp-cap">{a.kind === 'exit' ? 'Minimizes' : 'Restores'} like a macOS window {a.kind === 'exit' ? 'into' : 'from'} a Dock on that edge of the slide.</div>
+        </>
+      )}
       {meta?.amount && (
         <Row label={meta.amount.label}>
           <NumberField value={a.amount ?? meta.amount.def} min={meta.amount.min} max={meta.amount.max} step={meta.amount.step} precision={2} width={80} onChange={(v) => set({ amount: v }, 'am' + a.id)} />

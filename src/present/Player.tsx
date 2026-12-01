@@ -9,6 +9,7 @@ import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type
 import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
 import { isTyping, runTyping } from '../engine/typing';
+import { isGenie, runGenie } from '../engine/genie';
 
 // ============================================================================
 // Slideshow player.
@@ -207,6 +208,10 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       if (isTyping(anim)) {
         const ta = runTyping(node, anim, base.opacity ?? el.opacity ?? 1, start, duration);
         if (ta) { anims.push(ta); continue; }
+      }
+      if (isGenie(anim)) {
+        const ga = runGenie(node, anim, el, W, H, base.opacity ?? el.opacity ?? 1, start, duration);
+        if (ga) { anims.push(...ga); continue; }
       }
       anims.push(node.animate(spec.keyframes, {
         duration: Math.max(1, anim.duration), delay: start, fill: 'both', easing: spec.easing,

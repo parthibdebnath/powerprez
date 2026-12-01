@@ -14,6 +14,9 @@
 .slide img { -webkit-user-drag: none; }
 
 .tb { outline: none; }
+/* Genie build (src/engine/genie.ts) */
+.genie-host { position: absolute; inset: 0; pointer-events: none; }
+.genie-strip { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
 /* Typing build (src/engine/typing.ts) */
 .tb.typing .tc, .tb.typing li { visibility: hidden; }
 .tb.typing .tc.on, .tb.typing li.on { visibility: visible; }

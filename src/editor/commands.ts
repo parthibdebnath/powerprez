@@ -764,7 +764,7 @@ export function addAnimation(kind: Animation['kind'], effect: string) {
   if (!els.length) return;
   const added: Animation[] = els.map((e, i) => makeAnimation(e.id, kind, effect, {
     trigger: i === 0 ? 'click' : 'with',
-    direction: effect === 'flyIn' || effect === 'flyOut' || effect === 'floatIn' ? 'down' : 'left',
+    direction: effect === 'flyIn' || effect === 'flyOut' || effect === 'floatIn' || effect === 'genie' || effect === 'genieOut' ? 'down' : 'left',
     amount: effect === 'spin' ? 360 : effect === 'growShrink' ? 1.5 : effect === 'transparency' ? 0.4 : undefined,
     path: kind === 'motion' ? [{ x: 300, y: 0 }] : undefined,
   }));

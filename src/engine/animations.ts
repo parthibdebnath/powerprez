@@ -15,13 +15,14 @@ export const ENTRANCE_EFFECTS: { id: string; label: string; dir?: boolean }[] = 
   { id: 'floatIn', label: 'Float In', dir: true }, { id: 'rise', label: 'Rise Up' }, { id: 'zoom', label: 'Zoom' },
   { id: 'growTurn', label: 'Grow & Turn' }, { id: 'wipe', label: 'Wipe', dir: true }, { id: 'split', label: 'Split', dir: true },
   { id: 'wheel', label: 'Circle' }, { id: 'pop', label: 'Pop' }, { id: 'bounce', label: 'Bounce' },
-  { id: 'drop', label: 'Drop' }, { id: 'spinIn', label: 'Spin In' }, { id: 'blur', label: 'Blur' }, { id: 'typewriter', label: 'Typing' },
+  { id: 'drop', label: 'Drop' }, { id: 'spinIn', label: 'Spin In' }, { id: 'blur', label: 'Blur' }, { id: 'typewriter', label: 'Typing' }, { id: 'genie', label: 'Genie (Maximize)', dir: true },
 ];
 export const EXIT_EFFECTS: { id: string; label: string; dir?: boolean }[] = [
   { id: 'disappear', label: 'Disappear' }, { id: 'fadeOut', label: 'Fade Out' }, { id: 'flyOut', label: 'Fly Out', dir: true },
   { id: 'floatOut', label: 'Float Out', dir: true }, { id: 'sink', label: 'Sink Down' }, { id: 'zoomOut', label: 'Zoom Out' },
   { id: 'shrinkTurn', label: 'Shrink & Turn' }, { id: 'wipeOut', label: 'Wipe', dir: true }, { id: 'splitOut', label: 'Split', dir: true },
   { id: 'wheelOut', label: 'Circle' }, { id: 'popOut', label: 'Pop' }, { id: 'spinOut', label: 'Spin Out' }, { id: 'blurOut', label: 'Blur' },
+  { id: 'genieOut', label: 'Genie (Minimize)', dir: true },
 ];
 export const EMPHASIS_EFFECTS: { id: string; label: string; amount?: { label: string; def: number; min: number; max: number; step: number } }[] = [
   { id: 'pulse', label: 'Pulse' }, { id: 'spin', label: 'Spin', amount: { label: 'Degrees', def: 360, min: -1440, max: 1440, step: 15 } },
@@ -82,6 +83,7 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
       case 'drop': return k([{ translate: T(0, -160), scale: S(1.1), opacity: 0 }, { translate: T(0, 0), scale: S(1), opacity: op }], 'cubic-bezier(0.3, 1.4, 0.5, 1)');
       case 'spinIn': return k([{ rotate: R(-360), scale: S(0), opacity: 0 }, { rotate: R(0), scale: S(1), opacity: op }]);
       case 'blur': return k([{ filter: 'blur(24px)', opacity: 0, scale: S(1.08) }, { filter: 'blur(0px)', opacity: op, scale: S(1) }], 'ease-out');
+      case 'genie': return k([{ scale: S(0.05), translate: T(0, 200), opacity: 0 }, { scale: S(1), translate: T(0, 0), opacity: op }], 'cubic-bezier(0.2, 0.8, 0.2, 1)');
       case 'typewriter': return k([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], 'steps(24, end)');
     }
     return k([{ opacity: 0 }, { opacity: op }]);
@@ -100,6 +102,7 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
       case 'wheelOut': return k([{ clipPath: 'circle(72% at 50% 50%)' }, { clipPath: 'circle(0% at 50% 50%)' }], 'ease-in-out');
       case 'popOut': return k([{ scale: S(1), opacity: op }, { scale: S(1.1), opacity: op, offset: 0.3 }, { scale: S(0), opacity: 0 }], 'ease-in');
       case 'spinOut': return k([{ rotate: R(0), scale: S(1), opacity: op }, { rotate: R(360), scale: S(0), opacity: 0 }], 'ease-in');
+      case 'genieOut': return k([{ scale: S(1), translate: T(0, 0), opacity: op }, { scale: S(0.05), translate: T(0, 200), opacity: 0 }], 'cubic-bezier(0.6, 0, 0.8, 0.2)');
       case 'blurOut': return k([{ filter: 'blur(0px)', opacity: op }, { filter: 'blur(24px)', opacity: 0 }], 'ease-in');
     }
     return k([{ opacity: op }, { opacity: 0 }]);
