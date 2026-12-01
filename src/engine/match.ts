@@ -93,6 +93,26 @@ export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult
     for (const c of cand) if (!usedA.has(c.a.id) && !usedB.has(c.b.id)) take(c.a, c.b);
   };
   greedy(signature);
+  // 3b. Text that was extended or edited ("Ideas" → "Ideas - and more"): same kind of box, mostly
+  //     shared text. Best overlap first, then nearest.
+  {
+    const kindOf = (e: SlideElement) => (e.type === 'text' ? 'text' : e.type === 'shape' && e.text ? 'shape:' + e.shape : null);
+    const cand: { a: SlideElement; b: SlideElement; s: number; d: number }[] = [];
+    for (const a of A) {
+      if (usedA.has(a.id) || morphName(a)) continue;
+      const ka = kindOf(a), ta = textOf(a);
+      if (!ka || !ta) continue;
+      for (const b of B) {
+        if (usedB.has(b.id) || morphName(b) || kindOf(b) !== ka) continue;
+        const tb = textOf(b);
+        if (!tb) continue;
+        const sim = textOverlap(ta, tb);
+        if (sim >= 0.5) cand.push({ a, b, s: sim, d: dist(a, b) });
+      }
+    }
+    cand.sort((x, y) => y.s - x.s || x.d - y.d);
+    for (const c of cand) if (!usedA.has(c.a.id) && !usedB.has(c.b.id)) take(c.a, c.b);
+  }
   // Loose matching (same geometry, different content) only when unambiguous:
   // exactly one unmatched candidate of that kind on each slide.
   const count = (list: SlideElement[], used: Set<string>) => {
@@ -115,4 +135,46 @@ function compatible(a: SlideElement, b: SlideElement): boolean {
   // text box <-> shape with text is a reasonable morph
   const textish = (e: SlideElement) => e.type === 'text' || e.type === 'shape';
   return textish(a) && textish(b);
+}
+
+const words = (t: string) => t.split(/\s+/).filter(Boolean);
+
+function lcsLen<T>(a: T[], b: T[], weight: (x: T) => number): number {
+  const n = a.length, m = b.length;
+  if (!n || !m) return 0;
+  let prev = new Float64Array(m + 1), cur = new Float64Array(m + 1);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) cur[j] = a[i] === b[j] ? prev[j + 1] + weight(a[i]) : Math.max(prev[j], cur[j + 1]);
+    [prev, cur] = [cur, prev];
+  }
+  return prev[0];
+}
+
+function editDistance(a: string[], b: string[]): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * How much of the shorter text survives, in order, in the other (0..1).
+ * Words count by length; when whole words don't line up (a typo fix, "2025" → "2026")
+ * an edit-distance similarity of the characters is used instead.
+ */
+export function textOverlap(a: string, b: string, unit?: 'words' | 'characters'): number {
+  if (a === b) return 1;
+  const wa = words(a), wb = words(b);
+  const len = (w: string[]) => w.reduce((n, x) => n + x.length, 0);
+  const shortW = Math.min(len(wa), len(wb));
+  const byWords = shortW && wa.length * wb.length <= 40000 ? lcsLen(wa, wb, (x) => x.length) / shortW : 0;
+  if (unit === 'words') return byWords;
+  // Characters: edit distance relative to the longer text, so only genuine small edits score high.
+  const ca = [...a], cb = [...b];
+  const longC = Math.max(ca.length, cb.length);
+  const byChars = longC && ca.length * cb.length <= 160000 ? 1 - editDistance(ca, cb) / longC : 0;
+  return unit === 'characters' ? byChars : Math.max(byWords, byChars);
 }

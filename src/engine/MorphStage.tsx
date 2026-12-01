@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Slide, SlideElement, Theme, MorphMode, ShapeElement, ImageElement, LineElement, ChartElement, TextBody, Fill, Shadow } from '../model/types';
-import { matchElements, textOf } from './match';
+import { matchElements, textOf, textOverlap } from './match';
 import {
   boxOf, lerpBox, boxTransform, paintOf, paintsCompatible, alignPaints, lerpPaint, strokeOf, lerpStroke,
   shadowOf, lerpShadow, shadowCssFilter, sampleShape, alignSamples, samplesPath, type BoxState, type PaintState,
@@ -175,20 +175,31 @@ function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot:
   const B = to.elements.filter((e) => !e.hidden && !toHidden?.has(e.id));
   const { pairs, outs, ins } = matchElements(A, B);
 
-  const tokenMode = mode !== 'objects' && fromRoot && toRoot;
+  const tokenMode = !!fromRoot && !!toRoot;
+  const explicit = mode !== 'objects';
+  // Objects mode: an edited/extended text box ("Ideas" → "Ideas - and more") keeps its shared
+  // words (or letters) in place and only the changed part fades, instead of cross-fading.
+  const pairMode = (a: SlideElement, b: SlideElement): MorphMode | null => {
+    if (explicit) return mode;
+    const ta = textOf(a), tb = textOf(b);
+    if (textOverlap(ta, tb, 'words') >= 0.5) return 'words';
+    if (textOverlap(ta, tb, 'characters') >= 0.6) return 'characters';
+    return null;
+  };
   const tokenEls = new Set<string>(); // "a:id" / "b:id" whose text is tokenized
   const tokensByB = new Map<string, TokenAnim[]>(); // z-anchor: B element id (or 'a:'+id for outs)
   if (tokenMode) {
     const aTok = new Map<string, Token[]>(), bTok = new Map<string, Token[]>();
     const elig = (e: SlideElement) => !!textBodyOf(e) && !e.rot && !e.flipH && !e.flipV;
     for (const [a, b] of pairs) {
-      if (elig(a) && elig(b) && textOf(a) !== textOf(b)) {
-        const ta = measureTokens(fromRoot!, a.id, mode, W), tb = measureTokens(toRoot!, b.id, mode, W);
+      const pm = elig(a) && elig(b) && textOf(a) !== textOf(b) ? pairMode(a, b) : null;
+      if (pm) {
+        const ta = measureTokens(fromRoot!, a.id, pm, W), tb = measureTokens(toRoot!, b.id, pm, W);
         if (ta && tb) { aTok.set(a.id, ta); bTok.set(b.id, tb); tokenEls.add('a:' + a.id); tokenEls.add('b:' + b.id); }
       }
     }
-    for (const a of outs) if (elig(a)) { const t = measureTokens(fromRoot!, a.id, mode, W); if (t) { aTok.set(a.id, t); tokenEls.add('a:' + a.id); } }
-    for (const b of ins) if (elig(b)) { const t = measureTokens(toRoot!, b.id, mode, W); if (t) { bTok.set(b.id, t); tokenEls.add('b:' + b.id); } }
+    if (explicit) for (const a of outs) if (elig(a)) { const t = measureTokens(fromRoot!, a.id, mode, W); if (t) { aTok.set(a.id, t); tokenEls.add('a:' + a.id); } }
+    if (explicit) for (const b of ins) if (elig(b)) { const t = measureTokens(toRoot!, b.id, mode, W); if (t) { bTok.set(b.id, t); tokenEls.add('b:' + b.id); } }
 
     const usedA = new Set<Token>(), usedB = new Set<Token>();
     const anims: TokenAnim[] = [];
@@ -202,7 +213,7 @@ function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot:
     const allA = [...aTok.values()].flat().filter((t) => !usedA.has(t));
     const allB = [...bTok.values()].flat().filter((t) => !usedB.has(t));
     // exact text first, then case-insensitive (e.g. "Ideas" → "ideas" travels and cross-fades glyphs)
-    for (const norm of [(x: string) => x, (x: string) => x.toLocaleLowerCase().replace(/[.,;:!?…"“”'‘’)]+$/, '')]) {
+    for (const norm of !explicit ? [] : [(x: string) => x, (x: string) => x.toLocaleLowerCase().replace(/[.,;:!?…"“”'‘’)]+$/, '')]) {
       const byText = new Map<string, Token[]>();
       for (const t of allB) if (!usedB.has(t)) { const k = norm(t.text); (byText.get(k) || byText.set(k, []).get(k)!).push(t); }
       const cand: { a: Token; b: Token; d: number }[] = [];

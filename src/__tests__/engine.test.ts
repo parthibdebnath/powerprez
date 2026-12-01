@@ -198,3 +198,25 @@ describe('typing build', () => {
     expect(d1).toBeGreaterThan(900); expect(d1).toBeLessThan(4000);
   });
 });
+
+describe('morph: edited text', () => {
+  it('measures how much text survives', async () => {
+    const { textOverlap } = await import('../engine/match');
+    expect(textOverlap('wordone', 'wordone - wordtwo')).toBe(1);
+    expect(textOverlap('Q3 revenue 2025', 'Q3 revenue 2026', 'characters')).toBeGreaterThan(0.9);
+    expect(textOverlap('apples', 'quantum physics')).toBeLessThan(0.5);
+    expect(textOverlap('wordone', 'wordones', 'characters')).toBeGreaterThan(0.8);
+  });
+  it('matches separately created text boxes whose text was extended', () => {
+    const a = makeText('wordone', { id: 'a1', x: 100 });
+    const b = makeText('wordone - wordtwo', { id: 'b1', x: 120 });
+    const other = makeText('something else entirely', { id: 'b2', x: 120, y: 600 });
+    const r = matchElements([a], [other, b]);
+    expect(r.pairs.map(([x, y]) => [x.id, y.id])).toEqual([['a1', 'b1']]);
+    expect(r.ins.map((e) => e.id)).toEqual(['b2']);
+  });
+  it('does not pair unrelated text', () => {
+    const r = matchElements([makeText('Introduction', { id: 'a' })], [makeText('Budget overview', { id: 'b' })]);
+    expect(r.pairs.length).toBe(0);
+  });
+});
