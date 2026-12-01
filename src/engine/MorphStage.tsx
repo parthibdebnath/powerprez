@@ -180,8 +180,15 @@ function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot:
   // Objects mode: an edited/extended text box ("Ideas" → "Ideas - and more") keeps its shared
   // words (or letters) in place and only the changed part fades, instead of cross-fading.
   const pairMode = (a: SlideElement, b: SlideElement): MorphMode | null => {
-    if (explicit) return mode;
     const ta = textOf(a), tb = textOf(b);
+    if (ta === tb) {
+      // Same text: a plain move needs no tokens. If the size or the line breaks change, two
+      // cross-faded copies can never line up, so each word travels and scales on its own instead.
+      const ba = textBodyOf(a), bb = textBodyOf(b);
+      const sameLayout = !!ba && !!bb && sameJson(ba.body, bb.body) && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5 && sameJson(ba.inset, bb.inset);
+      return sameLayout ? null : explicit ? mode : 'words';
+    }
+    if (explicit) return mode;
     if (textOverlap(ta, tb, 'words') >= 0.5) return 'words';
     if (textOverlap(ta, tb, 'characters') >= 0.6) return 'characters';
     return null;
@@ -192,7 +199,7 @@ function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot:
     const aTok = new Map<string, Token[]>(), bTok = new Map<string, Token[]>();
     const elig = (e: SlideElement) => !!textBodyOf(e) && !e.rot && !e.flipH && !e.flipV;
     for (const [a, b] of pairs) {
-      const pm = elig(a) && elig(b) && textOf(a) !== textOf(b) ? pairMode(a, b) : null;
+      const pm = elig(a) && elig(b) ? pairMode(a, b) : null;
       if (pm) {
         const ta = measureTokens(fromRoot!, a.id, pm, W), tb = measureTokens(toRoot!, b.id, pm, W);
         if (ta && tb) { aTok.set(a.id, ta); bTok.set(b.id, tb); tokenEls.add('a:' + a.id); tokenEls.add('b:' + b.id); }
@@ -583,13 +590,20 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
   );
 });
 
+// letter-spacing is in em, so it scales with the glyphs and doesn't need a second copy either
+const noSize = (css: string) => css.replace(/font-size:[^;]*;?/, '').replace(/letter-spacing:[^;]*;?/, '');
+const fontPx = (css: string) => { const m = /font-size:([\d.]+)px/.exec(css); return m ? parseFloat(m[1]) : 0; };
+
 /** Floating glyph / word clones. */
 const TokenItem = memo(function TokenItem({ list }: { list: TokenAnim[] }) {
   const refs = useRef<(HTMLSpanElement | null)[]>([]);
   const refsB = useRef<(HTMLSpanElement | null)[]>([]);
   const meta = useMemo(() => list.map((t) => {
-    const twoStyles = !!(t.a && t.b && (t.a.css !== t.b.css || t.a.text !== t.b.text));
-    return { twoStyles, colorLerp: !!(t.a && t.b && !twoStyles && t.a.color !== t.b.color) };
+    // Same glyphs at another size: one span, scaled. Anything else cross-fades two spans.
+    const sizeOnly = !!(t.a && t.b && t.a.text === t.b.text && noSize(t.a.css) === noSize(t.b.css));
+    const twoStyles = !!(t.a && t.b && !sizeOnly && (t.a.css !== t.b.css || t.a.text !== t.b.text));
+    const fa = t.a && fontPx(t.a.css), fb = t.b && fontPx(t.b.css);
+    return { twoStyles, colorLerp: !!(t.a && t.b && !twoStyles && t.a.color !== t.b.color), k: sizeOnly && fa && fb ? fb / fa : null };
   }), [list]);
   useFrame((e, p) => {
     for (let i = 0; i < list.length; i++) {
@@ -597,7 +611,7 @@ const TokenItem = memo(function TokenItem({ list }: { list: TokenAnim[] }) {
       if (!n) continue;
       if (t.a && t.b) {
         const x = lerp(t.a.x, t.b.x, e), y = lerp(t.a.y, t.b.y, e);
-        const k = t.b.h / Math.max(0.01, t.a.h);
+        const k = meta[i].k ?? t.b.h / Math.max(0.01, t.a.h);
         const sA = lerp(1, k, e);
         n.style.transform = `translate(${x}px,${y}px) scale(${sA})`;
         if (meta[i].colorLerp) n.style.color = mixColor(t.a.color, t.b.color, e);
