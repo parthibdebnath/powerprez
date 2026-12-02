@@ -30,7 +30,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
 - **Branching.** Click an object to jump to any slide, skipped ones included, optionally **zooming** out of that object.
   - **Go Back** returns along the link, and branch slides can **return** automatically when they're done.
   - Presenter view mirrors all of it to the audience window.
-- **Liquid glass.** Turn any shape into a glass lens that magnifies and bends what's behind it, with magnify, refraction, frost, tint, rim light and depth sliders, plus Magnifier, Clear, Frosted and Bubble presets. Insert › Liquid Glass Magnifier adds one ready to use. See [docs/LIQUID-GLASS.md](docs/LIQUID-GLASS.md).
+- **Liquid glass.** Turn any shape into a glass lens that magnifies and bends what's behind it, with magnify, refraction, frost, tint, rim light and depth sliders, plus Magnifier, Clear, Frosted and Bubble presets. Insert › Liquid Glass Magnifier adds one ready to use. It stays live while presenting: builds and Morphs under it play inside it, and on a Move path it sweeps across the slide. See [docs/LIQUID-GLASS.md](docs/LIQUID-GLASS.md).
 - **Off-slide objects.** Objects parked partly or fully outside the slide stay visible in the editor, dimmed on the canvas around it, so you can place entrances and motion paths precisely. They're hidden while presenting. Toggle with View › Show Objects Off the Slide.
 - **Presenting.** Full-screen slideshow with:
   - presenter view, showing current and next slide, notes, a timer and a separate audience window
@@ -105,6 +105,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 |---|---|
 | `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
 | `glass.mjs [outdir] [throttle]` | Liquid glass lens: shows what's beneath, selection, presets, frame times dragging it and presenting it |
+| `glass-live.mjs [outdir] [throttle]` | Liquid glass while presenting: builds and loops under the lens, a lens sweeping on a Move path, a Morph under a growing lens; frame times |
 | `gaits.mjs [outdir] [throttle]` | Walk / swim builds, in place and on a motion path: filmstrips and frame times |
 | `genie-builds.mjs` | Genie build in/out really animates for shapes, text and images |
 | `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |

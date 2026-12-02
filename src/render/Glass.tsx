@@ -1,4 +1,4 @@
-import { memo, useContext, useId, useMemo } from 'react';
+import { memo, useContext, useId, useMemo, type ReactNode } from 'react';
 import type { Glass, ShapeElement, SlideElement, Theme } from '../model/types';
 import { resolveColor } from '../model/util';
 import { ElementView, MirrorCtx, SlideCtx } from './ElementView';
@@ -14,6 +14,10 @@ import { shadowFilter, dashArray } from './fill';
 // - Refraction is one small SVG displacement filter over the lens area only. Its map comes from
 //   two small pre-computed images (round and boxy lenses), stretched to fit.
 // - Rim light, highlight and depth are gradients.
+// - While presenting it stays live: the slideshow runs every animation on the copies too and
+//   counter-moves the copy when the lens itself moves (src/engine/glassSync.ts), and Morph draws its
+//   own magnified copy of the stage beneath the lens (GlassMorphItem in src/engine/MorphStage.tsx).
+//   (backdrop-filter was tried: without a GPU, Chrome mis-draws it inside a scaled slide.)
 
 export const GLASS_DEFAULT: Glass = { magnify: 1.6, refraction: 0.35, frost: 0, tint: '#ffffff', tintAmount: 0.06, rim: 0.65, depth: 0.3 };
 
@@ -24,11 +28,11 @@ export const GLASS_PRESETS: { id: string; label: string; glass: Glass }[] = [
   { id: 'bubble', label: 'Bubble', glass: { magnify: 1.25, refraction: 0.95, frost: 0, tint: '#bfe3ff', tintAmount: 0.08, rim: 0.95, depth: 0.45 } },
 ];
 
-const ROUND = new Set(['ellipse', 'donut']);
+export const ROUND = new Set(['ellipse', 'donut']);
 const mapCache = new Map<string, string>();
 
 /** Displacement map: pushes sampling outward near the rim, more strongly the closer to the edge. */
-function displacementMap(round: boolean): string {
+export function displacementMap(round: boolean): string {
   const key = round ? 'round' : 'box';
   const hit = mapCache.get(key);
   if (hit) return hit;
@@ -62,15 +66,59 @@ function displacementMap(round: boolean): string {
 
 const contains = (e: SlideElement, id: string): boolean => e.id === id || (e.type === 'group' && e.children.some((c) => contains(c, id)));
 
+/** Rim light, top highlight, depth shading and the shape's border, drawn over either kind of lens. */
+export function Shine({ el, d, theme, evenodd, uid, children }: { el: ShapeElement; d: string; theme: Theme; evenodd: boolean; uid: string; children?: ReactNode }) {
+  const g = el.glass!;
+  const { w, h } = el;
+  const rim = Math.max(0, Math.min(1, g.rim ?? 0)), depth = Math.max(0, Math.min(1, g.depth ?? 0));
+  const rimW = Math.max(1.5, Math.min(w, h) * 0.014) * (0.6 + rim);
+  const s = el.stroke;
+  const rule = evenodd ? 'evenodd' : 'nonzero';
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}>
+      <defs>
+        {children}
+        <radialGradient id={`gd${uid}`} cx="0.5" cy="0.5" r="0.5">
+          <stop offset={0.55} stopColor="#000" stopOpacity={0} />
+          <stop offset={1} stopColor="#000" stopOpacity={0.5 * depth} />
+        </radialGradient>
+        <linearGradient id={`gs${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset={0} stopColor="#fff" stopOpacity={0.34 * rim} />
+          <stop offset={0.42} stopColor="#fff" stopOpacity={0} />
+          <stop offset={0.78} stopColor="#fff" stopOpacity={0} />
+          <stop offset={1} stopColor="#fff" stopOpacity={0.14 * rim} />
+        </linearGradient>
+        <linearGradient id={`gr${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset={0} stopColor="#fff" stopOpacity={0.95 * rim} />
+          <stop offset={0.5} stopColor="#fff" stopOpacity={0.12 * rim} />
+          <stop offset={1} stopColor="#fff" stopOpacity={0.7 * rim} />
+        </linearGradient>
+        <clipPath id={`gc${uid}`}><path d={d} clipRule={rule} /></clipPath>
+      </defs>
+      {depth > 0 && <path d={d} fill={`url(#gd${uid})`} fillRule={rule} />}
+      {rim > 0 && <path d={d} fill={`url(#gs${uid})`} fillRule={rule} />}
+      {rim > 0 && <path d={d} fill="none" stroke={`url(#gr${uid})`} strokeWidth={rimW * 2} clipPath={`url(#gc${uid})`} />}
+      {s && s.width > 0 && (
+        <path d={d} fill="none" stroke={resolveColor(s.color, theme)} strokeWidth={s.width} strokeDasharray={dashArray(s.dash, s.width)} strokeLinejoin="round" />
+      )}
+    </svg>
+  );
+}
+
+export const settings = (g: Glass) => ({
+  m: Math.max(1, Math.min(4, g.magnify || 1)),
+  refr: Math.max(0, Math.min(1, g.refraction || 0)),
+  frost: Math.max(0, Math.min(24, g.frost || 0)),
+  tintAmount: Math.max(0, Math.min(1, g.tintAmount ?? 0)),
+});
+
 export const GlassView = memo(function GlassView({ el, d, theme, evenodd }: { el: ShapeElement; d: string; theme: Theme; evenodd: boolean }) {
   const g = el.glass!;
   const uid = useId().replace(/:/g, '');
   const ctx = useContext(SlideCtx);
   const nested = useContext(MirrorCtx);
   const { w, h } = el;
-  const m = Math.max(1, Math.min(4, g.magnify || 1));
-  const refr = Math.max(0, Math.min(1, g.refraction || 0));
-  const frost = Math.max(0, Math.min(24, g.frost || 0));
+  const { m, refr, frost } = settings(g);
   const scale = refr * Math.min(w, h) * 0.32;
   const M = Math.ceil(scale / 2 + frost * 2 + 2); // room so edge sampling never reads empty space
   const round = ROUND.has(el.shape);
@@ -86,10 +134,7 @@ export const GlassView = memo(function GlassView({ el, d, theme, evenodd }: { el
   const fx = el.flipH ? -1 : 1, fy = el.flipV ? -1 : 1;
   const filterOn = !!(under && (mapUrl || frost > 0));
   const tint = resolveColor(g.tint || '#ffffff', theme);
-  const tintAmount = Math.max(0, Math.min(1, g.tintAmount ?? 0)) + (under ? 0 : 0.18); // no view beneath (e.g. mid-Morph): look frosted
-  const rim = Math.max(0, Math.min(1, g.rim ?? 0)), depth = Math.max(0, Math.min(1, g.depth ?? 0));
-  const rimW = Math.max(1.5, Math.min(w, h) * 0.014) * (0.6 + rim);
-  const s = el.stroke;
+  const tintAmount = settings(g).tintAmount + (under ? 0 : 0.18); // no view beneath (e.g. mid-Morph): look frosted
 
   return (
     <div style={{ position: 'absolute', inset: 0, filter: shadowFilter(el.shadow, theme) }}>
@@ -97,7 +142,7 @@ export const GlassView = memo(function GlassView({ el, d, theme, evenodd }: { el
         {under && ctx && (
           <div className={filterOn ? 'glass-filtered' : undefined} style={{ position: 'absolute', left: -M, top: -M, width: w + 2 * M, height: h + 2 * M, filter: filterOn ? `url(#gf${uid})` : undefined }}>
             <MirrorCtx.Provider value={true}>
-              <div aria-hidden style={{
+              <div aria-hidden data-glass-mirror={m} style={{
                 position: 'absolute', left: M - el.x, top: M - el.y, width: ctx.width, height: ctx.height,
                 transformOrigin: `${el.x + w / 2}px ${el.y + h / 2}px`,
                 transform: `${fx !== 1 || fy !== 1 ? `scale(${fx},${fy}) ` : ''}${el.rot ? `rotate(${-el.rot}deg) ` : ''}scale(${m})`,
@@ -111,43 +156,19 @@ export const GlassView = memo(function GlassView({ el, d, theme, evenodd }: { el
         )}
         {tintAmount > 0 && <div style={{ position: 'absolute', inset: 0, background: tint, opacity: Math.min(1, tintAmount) }} />}
       </div>
-      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}>
-        <defs>
-          {filterOn && (
-            <filter id={`gf${uid}`} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={0} y={0} width={w + 2 * M} height={h + 2 * M} colorInterpolationFilters="sRGB">
-              {mapUrl ? (
-                <>
-                  <feImage href={mapUrl} x={M} y={M} width={w} height={h} preserveAspectRatio="none" result="map" />
-                  <feDisplacementMap in="SourceGraphic" in2="map" scale={scale} xChannelSelector="R" yChannelSelector="G" result="bent" />
-                  {frost > 0 && <feGaussianBlur in="bent" stdDeviation={frost / 2} />}
-                </>
-              ) : <feGaussianBlur in="SourceGraphic" stdDeviation={frost / 2} />}
-            </filter>
-          )}
-          <radialGradient id={`gd${uid}`} cx="0.5" cy="0.5" r="0.5">
-            <stop offset={0.55} stopColor="#000" stopOpacity={0} />
-            <stop offset={1} stopColor="#000" stopOpacity={0.5 * depth} />
-          </radialGradient>
-          <linearGradient id={`gs${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset={0} stopColor="#fff" stopOpacity={0.34 * rim} />
-            <stop offset={0.42} stopColor="#fff" stopOpacity={0} />
-            <stop offset={0.78} stopColor="#fff" stopOpacity={0} />
-            <stop offset={1} stopColor="#fff" stopOpacity={0.14 * rim} />
-          </linearGradient>
-          <linearGradient id={`gr${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset={0} stopColor="#fff" stopOpacity={0.95 * rim} />
-            <stop offset={0.5} stopColor="#fff" stopOpacity={0.12 * rim} />
-            <stop offset={1} stopColor="#fff" stopOpacity={0.7 * rim} />
-          </linearGradient>
-          <clipPath id={`gc${uid}`}><path d={d} clipRule={evenodd ? 'evenodd' : 'nonzero'} /></clipPath>
-        </defs>
-        {depth > 0 && <path d={d} fill={`url(#gd${uid})`} fillRule={evenodd ? 'evenodd' : 'nonzero'} />}
-        {rim > 0 && <path d={d} fill={`url(#gs${uid})`} fillRule={evenodd ? 'evenodd' : 'nonzero'} />}
-        {rim > 0 && <path d={d} fill="none" stroke={`url(#gr${uid})`} strokeWidth={rimW * 2} clipPath={`url(#gc${uid})`} />}
-        {s && s.width > 0 && (
-          <path d={d} fill="none" stroke={resolveColor(s.color, theme)} strokeWidth={s.width} strokeDasharray={dashArray(s.dash, s.width)} strokeLinejoin="round" />
+      <Shine el={el} d={d} theme={theme} evenodd={evenodd} uid={uid}>
+        {filterOn && (
+          <filter id={`gf${uid}`} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={0} y={0} width={w + 2 * M} height={h + 2 * M} colorInterpolationFilters="sRGB">
+            {mapUrl ? (
+              <>
+                <feImage href={mapUrl} x={M} y={M} width={w} height={h} preserveAspectRatio="none" result="map" />
+                <feDisplacementMap in="SourceGraphic" in2="map" scale={scale} xChannelSelector="R" yChannelSelector="G" result="bent" />
+                {frost > 0 && <feGaussianBlur in="bent" stdDeviation={frost / 2} />}
+              </>
+            ) : <feGaussianBlur in="SourceGraphic" stdDeviation={frost / 2} />}
+          </filter>
         )}
-      </svg>
+      </Shine>
     </div>
   );
 });

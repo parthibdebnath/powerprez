@@ -22,17 +22,27 @@ The lens shows the objects **behind** it. Keep it in front with **Arrange › Br
 
 Presets: **Magnifier**, **Clear Glass**, **Frosted** and **Bubble**. A shape's **Shadow** (Effects) makes the lens float above the slide; turning glass on adds one if the shape has none. Any border and text on the shape still show.
 
-To sweep the lens across a picture while presenting, give it a **Move** animation. Text and other objects under it stay sharp because they're real slide objects, not a screenshot.
+## Live while presenting
+
+The lens keeps up with everything that happens on the slide:
+
+- **Builds and actions under the lens** play inside it too, magnified and in step: something flying in, a looping Swim in Place, Walk, Move and so on.
+- **Moving the lens**: give it a **Move**, Fly, Walk or Swim animation and it sweeps across the slide, showing what it passes over. Afterwards it shows wherever it stopped.
+- **Morph**: when the slide morphs, the view through the lens morphs too. The lens itself can move, grow, change shape or change its settings between the two slides.
+- **Other transitions** (Fade, Push, Cube…) carry the lens and its view together, as you'd expect.
+
+Text and other objects seen through the lens stay sharp because they're real slide objects, not a screenshot.
 
 ## Performance (school PCs)
 
-- No live screen capture is involved. The lens holds an ordinary copy of the objects beneath it, so on a still slide it costs nothing extra.
+- No live screen capture is involved. The lens holds an ordinary copy of the objects beneath it, so on a still slide it costs nothing extra. While something moves, the copy runs the same animation, so the cost is one extra copy of what's under the lens. During Morph only the items the lens can cover are copied.
 - Refraction and frost are one small filter covering only the lens. Both pause while you drag or resize in the editor, and come back when you let go.
-- Measured with the CPU slowed 6× and no GPU, a fade into a slide with a magnifier ran at a steady 60 fps, and so did presenting it.
+- Measured with the CPU slowed 6× and no GPU, all of these ran at a steady 60 fps: a fade into a slide with a magnifier, a build and a loop playing under the lens, the lens sweeping along a Move path, and a 3-second Morph under a growing lens.
 
 ## Limits
 
-- The lens shows the final look of the objects beneath it. If something underneath is still mid-build, it appears in the lens when the build starts, not as it animates.
+- **Typing**, **Letters** and **Genie** builds under a lens fade in or out inside it rather than replaying letter by letter.
+- Hover and click effects on objects under a lens don't show inside it.
+- If the lens itself zooms or spins as a build, its view zooms or spins with it.
 - Video under a lens isn't shown inside it (playing it twice would cost too much).
-- During a Morph transition the lens looks frosted; its magnified view appears when the slide settles.
 - A lens doesn't show other lenses through itself.

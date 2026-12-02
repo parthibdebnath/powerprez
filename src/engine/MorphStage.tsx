@@ -7,12 +7,13 @@ import {
 } from './interp';
 import { easing as getEasing } from './easing';
 import { shapePath, textInset, EVENODD } from '../model/shapes';
-import { ElementContent, HiddenCtx, GifCtx, usePlaybackUrl, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
+import { ElementContent, HiddenCtx, GifCtx, MirrorCtx, usePlaybackUrl, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
+import { Shine, displacementMap, settings as glassSettings, ROUND } from '../render/Glass';
 import { ChartView } from '../render/ChartView';
 import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
-import { dashArray, linearEndpoints } from '../render/fill';
-import { lerp, clamp, mixColor, resolveColor, parseColor } from '../model/util';
+import { dashArray, linearEndpoints, shadowFilter } from '../render/fill';
+import { lerp, clamp, mixColor, resolveColor, parseColor, aabb, type Box } from '../model/util';
 
 // ============================================================================
 // Morph transition.
@@ -602,6 +603,102 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
   );
 });
 
+// ---------------- Liquid glass through a Morph ----------------
+
+const isGlass = (e: SlideElement | null | undefined): e is ShapeElement => !!e && e.type === 'shape' && !!e.glass;
+
+/**
+ * A glass lens during Morph. It holds its own magnified copy of the stage items beneath it,
+ * driven by the same frame clock, so the view through the lens morphs along with the slide while
+ * the lens itself moves, resizes and changes its settings.
+ */
+const GlassMorphItem = memo(function GlassMorphItem({ a, b, theme, width, height, below }: { a: ShapeElement | null; b: ShapeElement | null; theme: Theme; width: number; height: number; below: ReactNode }) {
+  const A = (a ?? b)!, B = (b ?? a)!;
+  const gA = A.glass ?? B.glass!, gB = B.glass ?? A.glass!; // a side without glass borrows the other's settings
+  const sA = glassSettings(gA), sB = glassSettings(gB);
+  const bA = useMemo(() => boxOf(A), [A]), bB = useMemo(() => boxOf(B), [B]);
+  const uid = useMemo(() => 'gm' + Math.random().toString(36).slice(2, 9), []);
+  const refrMax = Math.max(sA.refr, sB.refr), frostMax = Math.max(sA.frost, sB.frost);
+  const mapUrl = useMemo(() => (refrMax > 0 ? displacementMap(ROUND.has(B.shape)) : ''), [refrMax, B.shape]);
+  const filterOn = !!mapUrl || frostMax > 0;
+  const evenodd = EVENODD.has(B.shape);
+  const tintA = resolveColor(gA.tint || '#ffffff', theme), tintB = resolveColor(gB.tint || '#ffffff', theme);
+  const outer = useRef<HTMLDivElement>(null), clip = useRef<HTMLDivElement>(null), wrap = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null), tint = useRef<HTMLDivElement>(null), shine = useRef<HTMLDivElement>(null);
+  const fil = useRef<SVGFilterElement>(null), img = useRef<SVGFEImageElement>(null), disp = useRef<SVGFEDisplacementMapElement>(null), blur = useRef<SVGFEGaussianBlurElement>(null);
+
+  useFrame((e, p) => {
+    const s = a && b ? lerpBox(bA, bB, e) : bA;
+    const o = outer.current;
+    if (!o || !clip.current || !wrap.current || !inner.current) return;
+    const m = lerp(sA.m, sB.m, e), refr = lerp(sA.refr, sB.refr, e), frost = lerp(sA.frost, sB.frost, e);
+    o.style.transform = boxTransform({ ...s, rot: s.rot, sx: s.sx, sy: s.sy });
+    o.style.width = s.w + 'px'; o.style.height = s.h + 'px';
+    o.style.opacity = String(a && b ? s.opacity : smooth(a ? fadeOut(p) : fadeIn(p)) * (A.opacity ?? 1));
+    clip.current.style.clipPath = `path(${evenodd ? 'evenodd, ' : ''}"${shapePath(B.shape, s.w, s.h, lerp(A.adj, B.adj, e))}")`;
+    const scale = refr * Math.min(s.w, s.h) * 0.32;
+    const M = Math.ceil(scale / 2 + frost * 2 + 2);
+    Object.assign(wrap.current.style, { left: -M + 'px', top: -M + 'px', width: s.w + 2 * M + 'px', height: s.h + 2 * M + 'px' });
+    const iv = inner.current.style;
+    iv.left = M - s.x + 'px'; iv.top = M - s.y + 'px';
+    iv.transformOrigin = `${s.x + s.w / 2}px ${s.y + s.h / 2}px`;
+    const flip = s.sx !== 1 || s.sy !== 1 ? `scale(${Math.sign(s.sx) || 1},${Math.sign(s.sy) || 1}) ` : '';
+    iv.transform = `${flip}${s.rot ? `rotate(${-s.rot}deg) ` : ''}scale(${m})`;
+    if (fil.current) { fil.current.setAttribute('width', String(s.w + 2 * M)); fil.current.setAttribute('height', String(s.h + 2 * M)); }
+    if (img.current) { img.current.setAttribute('x', String(M)); img.current.setAttribute('y', String(M)); img.current.setAttribute('width', String(s.w)); img.current.setAttribute('height', String(s.h)); }
+    if (disp.current) disp.current.setAttribute('scale', String(scale));
+    if (blur.current) blur.current.setAttribute('stdDeviation', String(frost / 2));
+    if (tint.current) { tint.current.style.opacity = String(lerp(sA.tintAmount, sB.tintAmount, e)); tint.current.style.background = tintA === tintB ? tintB : mixColor(tintA, tintB, e); }
+    if (shine.current) shine.current.style.transform = `scale(${s.w / B.w},${s.h / B.h})`;
+  });
+
+  return (
+    <div ref={outer} className="mo-item" style={{ width: B.w, height: B.h, filter: shadowFilter(B.shadow ?? A.shadow, theme) }}>
+      <div ref={clip} style={{ position: 'absolute', inset: 0 }}>
+        <div ref={wrap} style={{ position: 'absolute', filter: filterOn ? `url(#${uid})` : undefined }}>
+          <MirrorCtx.Provider value={true}>
+            <div ref={inner} aria-hidden style={{ position: 'absolute', width, height }}>{below}</div>
+          </MirrorCtx.Provider>
+        </div>
+        <div ref={tint} style={{ position: 'absolute', inset: 0, background: tintB }} />
+      </div>
+      <div ref={shine} style={{ position: 'absolute', left: 0, top: 0, width: B.w, height: B.h, transformOrigin: '0 0' }}>
+        <Shine el={B} d={shapePath(B.shape, B.w, B.h, B.adj)} theme={theme} evenodd={evenodd} uid={uid + 's'} />
+      </div>
+      {filterOn && (
+        <svg width={0} height={0} style={{ position: 'absolute' }}>
+          <filter ref={fil} id={uid} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={0} y={0} width={B.w} height={B.h} colorInterpolationFilters="sRGB">
+            {mapUrl ? (
+              <>
+                <feImage ref={img} href={mapUrl} preserveAspectRatio="none" result="map" />
+                <feDisplacementMap ref={disp} in="SourceGraphic" in2="map" scale={0} xChannelSelector="R" yChannelSelector="G" result="bent" />
+                {frostMax > 0 && <feGaussianBlur ref={blur} in="bent" stdDeviation={0} />}
+              </>
+            ) : <feGaussianBlur ref={blur} in="SourceGraphic" stdDeviation={0} />}
+          </filter>
+        </svg>
+      )}
+    </div>
+  );
+});
+
+/** Axis-aligned area a stage item covers during the transition (for "is it under the lens?"). */
+function itemArea(it: Item): Box | null {
+  const box = (e: SlideElement) => aabb({ x: e.x, y: e.y, w: e.w, h: e.h, rot: e.rot || 0 });
+  const union = (r: Box[]) => {
+    if (!r.length) return null;
+    const x0 = Math.min(...r.map((q) => q.x)), y0 = Math.min(...r.map((q) => q.y));
+    return { x: x0, y: y0, w: Math.max(...r.map((q) => q.x + q.w)) - x0, h: Math.max(...r.map((q) => q.y + q.h)) - y0 };
+  };
+  switch (it.kind) {
+    case 'pair': return union([box(it.a), box(it.b)]);
+    case 'in': return box(it.b);
+    case 'out': return box(it.a);
+    case 'tokens': return union(it.list.flatMap((t) => [t.a, t.b].filter(Boolean).map((k) => ({ x: k!.x, y: k!.y, w: k!.w, h: k!.h }))));
+  }
+}
+const overlaps = (p: Box, q: Box) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+
 // letter-spacing is in em, so it scales with the glyphs and doesn't need a second copy either
 const noSize = (css: string) => css.replace(/font-size:[^;]*;?/, '').replace(/letter-spacing:[^;]*;?/, '');
 const fontPx = (css: string) => { const m = /font-size:([\d.]+)px/.exec(css); return m ? parseFloat(m[1]) : 0; };
@@ -806,13 +903,26 @@ export function MorphStage(props: MorphStageProps) {
 
   let content: ReactNode = null;
   if (plan) {
-    content = plan.map((it) => {
+    const plain = (it: Item, key: string) => {
       switch (it.kind) {
-        case 'pair': return <PairItem key={it.key} a={it.a} b={it.b} theme={theme} tokenText={it.tokenText} />;
-        case 'out': return <FadeItem key={it.key} el={it.a} dir="out" theme={theme} hideText={it.tokenText} />;
-        case 'in': return <FadeItem key={it.key} el={it.b} dir="in" theme={theme} hideText={it.tokenText} />;
-        case 'tokens': return <TokenItem key={it.key} list={it.list} />;
+        case 'pair': return <PairItem key={key} a={it.a} b={it.b} theme={theme} tokenText={it.tokenText} />;
+        case 'out': return <FadeItem key={key} el={it.a} dir="out" theme={theme} hideText={it.tokenText} />;
+        case 'in': return <FadeItem key={key} el={it.b} dir="in" theme={theme} hideText={it.tokenText} />;
+        case 'tokens': return <TokenItem key={key} list={it.list} />;
       }
+    };
+    content = plan.map((it, i) => {
+      const ga = it.kind === 'pair' || it.kind === 'out' ? it.a : null, gb = it.kind === 'pair' || it.kind === 'in' ? it.b : null;
+      const glassA = isGlass(ga) ? ga : null, glassB = isGlass(gb) ? gb : null;
+      if (!glassA && !glassB) return plain(it, it.key);
+      // Glass lens: its own copy of the background and of the items beneath it that it can cover.
+      const lensArea = itemArea(it)!;
+      const below = [<BgItem key="bg" from={from} to={to} theme={theme} />];
+      for (let k = 0; k < i; k++) { const r = itemArea(plan[k]); if (r && overlaps(r, lensArea)) below.push(plain(plan[k], 'g' + plan[k].key)!); }
+      // (a pair where only one side is glass still morphs its box; the glass settings come from the glass side)
+      const sa = ga?.type === 'shape' ? ga : null, sb = gb?.type === 'shape' ? gb : null;
+      if ((ga && !sa) || (gb && !sb)) return plain(it, it.key);
+      return <GlassMorphItem key={it.key} a={sa} b={sb} theme={theme} width={width} height={height} below={below} />;
     });
   }
 

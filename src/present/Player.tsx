@@ -10,6 +10,7 @@ import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
 import { isTyping, runTyping } from '../engine/typing';
 import { isGenie, runGenie, prepareGenie } from '../engine/genie';
+import { syncAnimate, syncFade, syncPersist } from '../engine/glassSync';
 import { isLetters, runLetters } from '../engine/letters';
 import { InteractionController, revealTargets } from '../engine/interactions';
 import { resolveColor } from '../model/util';
@@ -223,7 +224,11 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   useLayoutEffect(() => {
     const root = curRoot();
     if (!root || playing || trans) return;
-    root.querySelectorAll<HTMLElement>('[data-el]').forEach((n) => applyPersist(n, baseState.persist.get(n.dataset.el!)));
+    root.querySelectorAll<HTMLElement>('[data-el]').forEach((n) => {
+      const p = baseState.persist.get(n.dataset.el!);
+      applyPersist(n, p);
+      syncPersist(root, n, n.dataset.el!, p);
+    });
   });
 
   // ---------- Step playback ----------
@@ -255,27 +260,29 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       const spec = effectKeyframes(anim, el, W, H, base, accent);
       if (spec.persist) persist.set(el.id, { ...base, ...spec.persist });
       applyPersist(node, base);
-      if (isTyping(anim)) {
-        const ta = runTyping(node, anim, base.opacity ?? el.opacity ?? 1, start, duration);
-        if (ta) { anims.push(ta); continue; }
-      }
-      if (isGenie(anim)) {
-        const ga = runGenie(node, anim, el, W, H, base.opacity ?? el.opacity ?? 1, start, duration);
-        if (ga) { anims.push(ga); continue; }
-      }
-      if (isLetters(anim)) {
-        const la = runLetters(node, anim, base.opacity ?? el.opacity ?? 1, start, duration);
-        if (la) { anims.push(la); continue; }
-      }
+      syncPersist(root, node, el.id, base);
+      const op = base.opacity ?? el.opacity ?? 1;
+      // Builds drawn by special code: copies of the object inside glass lenses fade along.
+      const special = (a: Animation | null) => {
+        if (!a) return false;
+        anims.push(a);
+        if (anim.kind !== 'emphasis') anims.push(...syncFade(root, el.id, anim.kind === 'exit' ? 'out' : 'in', op, start, duration));
+        return true;
+      };
+      if (isTyping(anim) && special(runTyping(node, anim, op, start, duration))) continue;
+      if (isGenie(anim) && special(runGenie(node, anim, el, W, H, op, start, duration))) continue;
+      if (isLetters(anim) && special(runLetters(node, anim, op, start, duration))) continue;
       if (anim.kind === 'emphasis' && anim.loop) {
         // Ambient loop: runs until the slide is left and doesn't hold up the next click.
-        loopAnims.current.push({ step: playing.step, slideId: slide.id, anim: node.animate(spec.keyframes, { duration: Math.max(1, anim.duration), delay: start, easing: spec.easing, iterations: Infinity }) });
+        const lo: KeyframeAnimationOptions = { duration: Math.max(1, anim.duration), delay: start, easing: spec.easing, iterations: Infinity };
+        for (const a of [node.animate(spec.keyframes, lo), ...syncAnimate(root, node, el.id, spec.keyframes, lo)]) loopAnims.current.push({ step: playing.step, slideId: slide.id, anim: a });
         continue;
       }
-      anims.push(node.animate(spec.keyframes, {
+      const ao: KeyframeAnimationOptions = {
         duration: Math.max(1, anim.duration), delay: start, fill: 'both', easing: spec.easing,
         iterations: Math.max(1, anim.repeat || 1),
-      }));
+      };
+      anims.push(node.animate(spec.keyframes, ao), ...syncAnimate(root, node, el.id, spec.keyframes, ao));
     }
     runningAnims.current = anims;
     let cancelled = false;
