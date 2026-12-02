@@ -3,7 +3,7 @@ import type { Route } from './router';
 import { navigate } from './router';
 import type { Deck } from './model/types';
 import { loadDoc } from './io/db';
-import { loadDeck, closeDeck, useEditor } from './store/editor';
+import { loadDeck, closeDeck, useEditor, toast } from './store/editor';
 import { MenuHost } from './ui/Menu';
 import { AlertHost } from './ui/Dialog';
 import { Player, type PlayerControl } from './present/Player';
@@ -15,6 +15,9 @@ import { loadPublic } from './home/loadPublic';
 const Editor = lazy(() => import('./editor/Editor').then((m) => ({ default: m.Editor })));
 const Home = lazy(() => import('./home/Home').then((m) => ({ default: m.Home })));
 const PublicViewer = lazy(() => import('./home/PublicViewer').then((m) => ({ default: m.PublicViewer })));
+// Cloud sync loads only for the home screen and editor, never for shared links.
+const cloudMod = () => import('./io/cloud');
+const CloudHost = lazy(() => import('./ui/Cloud').then((m) => ({ default: m.CloudHost })));
 const Spin = () => <div className="center-fill"><div className="spinner" /></div>;
 import './styles/ui.css';
 import './styles/app.css';
@@ -26,21 +29,36 @@ function Toast() {
 
 function EditorRoute({ id }: { id: string }) {
   const [state, setState] = useState<'loading' | 'ok' | 'missing'>('loading');
+  const [label, setLabel] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    loadDoc(id).then((d) => {
+    // Bring this device's copy up to date with the cloud library first (if signed in).
+    cloudMod().then((m) => m.prepareOpen(id, (l) => alive && setLabel(l))).catch(() => {}).then(() => loadDoc(id)).then((d) => {
       if (!alive) return;
       if (!d) { setState('missing'); return; }
       loadDeck(migrateDeck(d), id);
       document.title = `${d.title} — Powerprez`;
       setState('ok');
     }).catch(() => setState('missing'));
-    return () => { alive = false; closeDeck(); document.title = 'Powerprez'; };
+    // A newer version saved on another device loads into the open window while it has no unsaved edits.
+    let unreg = () => {};
+    cloudMod().then((m) => { if (alive) unreg = m.registerEditor({
+      docId: () => (useEditor.getState().docId === id ? id : null),
+      clean: () => useEditor.getState().saveState === 'saved',
+      load: (deck) => {
+        const sid = useEditor.getState().slideId;
+        loadDeck(migrateDeck(deck), id);
+        if (deck.slides.some((x) => x.id === sid)) useEditor.setState({ slideId: sid });
+        toast('Updated with changes from another device');
+      },
+    }); });
+    return () => { alive = false; unreg(); closeDeck(); document.title = 'Powerprez'; };
   }, [id]);
-  if (state === 'loading') return <div className="center-fill"><div className="spinner" /></div>;
+  if (state === 'loading') return <div className="center-fill col"><div className="spinner" />{label && <div className="label-2 small">{label}</div>}</div>;
   if (state === 'missing') return (
     <div className="center-fill col">
       <div className="empty-title">This presentation isn’t on this computer.</div>
+      <div className="label-2">If you saved it to a cloud library, sign in with <b>Save to Cloud</b> on the home screen.</div>
       <button className="btn large primary" onClick={() => navigate('/')}>Show All Presentations</button>
     </div>
   );
@@ -86,6 +104,8 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
 }
 
 export default function App({ route }: { route: Route }) {
+  const withCloud = route.name === 'home' || route.name === 'edit';
+  useEffect(() => { if (withCloud) cloudMod().then((m) => m.initCloud()); }, [withCloud]);
   return (
     <>
       {route.name === 'home' && <Suspense fallback={<Spin />}><Home /></Suspense>}
@@ -94,6 +114,7 @@ export default function App({ route }: { route: Route }) {
       {route.name === 'public' && (new URLSearchParams(location.search).get('audience')
         ? <AudienceRoute id={route.id} slide={Number(new URLSearchParams(location.search).get('slide') || 0)} publicId />
         : <Suspense fallback={<Spin />}><PublicViewer id={route.id} /></Suspense>)}
+      {withCloud && <Suspense fallback={null}><CloudHost /></Suspense>}
       <MenuHost />
       <AlertHost />
       <Toast />

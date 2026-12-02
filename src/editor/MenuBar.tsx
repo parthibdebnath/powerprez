@@ -4,6 +4,7 @@ import { MenuList } from '../ui/Menu';
 import { menuBar } from './menus';
 import { useEditor } from '../store/editor';
 import { renameDeck, goHome } from './actions';
+import { CloudChip } from '../ui/Cloud';
 
 // macOS-style menu bar row inside the window chrome. Click to open; once open,
 // hovering another title switches menus; ←/→ move between menus.
@@ -44,7 +45,7 @@ export function MenuBar() {
         <span>{title}</span>
         <span className="doc-state">{saveState === 'unsaved' || saveState === 'saving' ? '— Edited' : saveState === 'error' ? '— Not Saved' : ''}</span>
       </div>
-      <div className="titlebar-right" />
+      <div className="titlebar-right"><CloudChip className="plain" /></div>
       {open != null && r && createPortal(
         <MenuList
           key={open}

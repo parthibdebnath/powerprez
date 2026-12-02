@@ -9,6 +9,7 @@ import { TRANSITIONS } from '../engine/transitions';
 import type { ShapeKind, ChartType } from '../model/types';
 import { execFormat, getActiveEditor, insertLinkAtSelection } from './TextEditor';
 import { promptDialog } from '../ui/Dialog';
+import { openCloud } from '../ui/Cloud';
 import type { Pt } from '../model/util';
 
 const S = () => useEditor.getState();
@@ -84,6 +85,7 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
         { label: 'Save to Computer', shortcut: 'Mod+S', action: () => A.saveToComputer() },
         { label: 'Save a Copy As…', shortcut: 'Mod+Shift+S', action: () => A.saveToComputer(true) },
         { label: 'Rename…', action: () => A.renameDeck() },
+        { label: 'Cloud Library…', action: () => openCloud() },
         'sep',
         { label: 'Share & Publish…', action: () => A.openShare() },
         { label: 'Export to PDF / Print…', shortcut: 'Mod+P', action: () => A.exportPdf() },

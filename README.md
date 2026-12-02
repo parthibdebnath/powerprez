@@ -33,13 +33,16 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - presenter view, showing current and next slide, notes, a timer and a separate audience window
   - laser pointer, black or white screen, and a slide grid
   - auto-advance and loop
+- **Cloud library.** Sign in with a library name and password, and every change autosaves online a moment after you make it. Sign in on another computer to pick up where you left off. See [docs/CLOUD.md](docs/CLOUD.md).
+  - End-to-end encrypted: presentations and media are encrypted in the browser with your password, so the server only stores ciphertext.
+  - Works offline: changes wait on this computer and upload when you reconnect. Edits made at the same time on two computers ask which version to keep, or keep both.
 - **Files.** Autosave in the browser (IndexedDB), save and open `.pprez` files, export to PDF, and publish a share link through Vercel Blob.
 
 ## Develop
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # http://localhost:5173 (cloud library runs locally in .cloud-dev/, site password "dev")
 npm test           # unit tests (vitest)
 npm run build      # typecheck + production build in dist/
 ```
@@ -52,6 +55,8 @@ Node 18 or newer works locally. Vercel builds with Node 24.
 2. To enable **publishing**, go to Storage → Create → **Blob** and connect the store to the project. This sets `BLOB_READ_WRITE_TOKEN`. Then redeploy.
 3. Set `PUBLISH_PASSWORD` (Settings → Environment Variables, Production) and redeploy. It's required: publishing stays off until it is set, so nobody else can write to your storage. It's checked only on the server and is never included in the site's code. Use a long random value, e.g. from `openssl rand -base64 24`.
 
+The **cloud library** uses the same Blob store. Creating a library asks for `PUBLISH_PASSWORD` once, as the "site password", so strangers can't fill your storage. Signing in afterwards needs only the library's own name and password.
+
 Shared links have the form `https://<your-app>/p/<id>`. Only the browser that first published a deck holds its private edit key, so only that browser can republish over the same link.
 
 ## GitHub Pages mirror
@@ -62,7 +67,7 @@ Shared links have the form `https://<your-app>/p/<id>`. Only the browser that fi
 - Every published deck gets a link on each site (`VITE_SITES`, primary first), and either link plays it.
 - If the functions can't be reached, viewers load the deck straight from the public Blob store (`VITE_BLOB_BASE`).
 
-Both sites read from one Blob store, so a Blob outage affects both. Presentations you haven't published live in each browser's storage for that site, so they don't move between the two sites. Use Save to Computer to move them.
+Both sites read from one Blob store, so a Blob outage affects both. Each site keeps its own browser storage, but a cloud library works from either site: sign in to the same library on both and your presentations follow you.
 
 ## Architecture
 
@@ -75,7 +80,8 @@ Both sites read from one Blob store, so a Blob outage affects both. Presentation
 | `src/editor` | Canvas tools, text and table editing, commands, menus, shortcuts |
 | `src/inspector` | Format, Animate and Document panels |
 | `src/io` | IndexedDB (incremental per-slide autosave), `.pprez` zip files, image import, publishing |
-| `api/` | Vercel functions: client-upload tokens, published-deck fetch, status |
+| `src/io/cloud*.ts`, `src/ui/Cloud.tsx` | Cloud library: key derivation and encryption, sync queue, conflicts, sign-in sheet |
+| `api/` | Vercel functions: client-upload tokens, published-deck fetch, status, and the cloud library (`cloud.ts`, logic in `_cloud.ts`) |
 
 ### Performance choices
 
@@ -94,6 +100,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 
 | Script | What it checks |
 |---|---|
+| `cloud-sync.mjs` | Cloud library with two simulated devices: create, autosave, encryption at rest, sign-in elsewhere, media, live updates, offline edits, conflicts, deletions |
 | `interactive.mjs`, `presenter-interactive.mjs` | Hover/click effects, zoom links into skipped slides, Back and return-at-end, new builds, presenter → audience mirroring |
 | `perf.mjs [throttle]` | Live slideshow frame times under CPU throttling with the GPU disabled |
 | `stress.mjs 300x40 [throttle]` | Editor on a 300-slide deck with 40 objects per slide: load, switching, drag, typing, autosave, memory |

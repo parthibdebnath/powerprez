@@ -73,7 +73,14 @@ const docRange = (docId: string) => IDBKeyRange.bound(`${docId}/`, `${docId}/\uf
 
 interface DocHead extends Omit<Deck, 'slides'> { slideIds?: string[]; slides?: Slide[] }
 
-export async function saveDoc(deck: Deck): Promise<void> {
+// Listeners for every save and delete (cloud sync hooks in here, so all save paths are covered).
+const savedHooks = new Set<(deck: Deck) => void>();
+const deletedHooks = new Set<(id: string) => void>();
+export function onDocSaved(fn: (deck: Deck) => void) { savedHooks.add(fn); return () => { savedHooks.delete(fn); }; }
+export function onDocDeleted(fn: (id: string) => void) { deletedHooks.add(fn); return () => { deletedHooks.delete(fn); }; }
+
+/** Save a presentation. `quiet` skips the change listeners (used when the change came from the cloud). */
+export async function saveDoc(deck: Deck, opts: { quiet?: boolean } = {}): Promise<void> {
   const d = await db();
   const prevMeta = await idb.get<DocMeta>('meta', deck.id).catch(() => undefined);
   const known = savedSlides.get(deck.id);
@@ -96,6 +103,7 @@ export async function saveDoc(deck: Deck): Promise<void> {
     t.onabort = () => reject(t.error);
   });
   savedSlides.set(deck.id, next);
+  if (!opts.quiet) savedHooks.forEach((h) => h(deck));
 }
 
 export async function loadDoc(id: string): Promise<Deck | undefined> {
@@ -123,12 +131,13 @@ export async function setPublishedId(docId: string, publishedId: string) {
 }
 
 
-export async function deleteDoc(id: string) {
+export async function deleteDoc(id: string, opts: { quiet?: boolean } = {}) {
   await idb.del('docs', id);
   await idb.del('meta', id);
   const d = await db();
   await new Promise<void>((res) => { const t = d.transaction('slides', 'readwrite'); t.objectStore('slides').delete(docRange(id)); t.oncomplete = () => res(); t.onerror = () => res(); });
   savedSlides.delete(id);
+  if (!opts.quiet) deletedHooks.forEach((h) => h(id));
 }
 
 export const listDocs = async () => (await idb.all<DocMeta>('meta')).sort((a, b) => b.updatedAt - a.updatedAt);

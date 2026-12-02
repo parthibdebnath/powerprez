@@ -2,10 +2,8 @@ import { head, put } from '@vercel/blob';
 
 export const ID_RE = /^[A-Za-z0-9]{12,32}$/;
 
-export async function sha256(s: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+import { sha256 } from './_hash.js';
+export { sha256 };
 
 /** Ensure the caller owns the published deck id (first publisher claims it). */
 export async function checkOwner(id: string, editKey: string): Promise<void> {
@@ -58,8 +56,8 @@ export function corsHeaders(request: Request): Record<string, string> {
   if (!origin || !ALLOWED_ORIGINS.includes(origin)) return {};
   return {
     'access-control-allow-origin': origin,
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'content-type',
+    'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
+    'access-control-allow-headers': 'content-type, x-cloud-auth',
     'access-control-max-age': '86400',
     vary: 'Origin',
   };
