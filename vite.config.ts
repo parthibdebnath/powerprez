@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { cloudDevPlugin } from './scripts/cloudDevPlugin';
+import { cloudDevPlugin } from './devtools/cloudDevPlugin';
 
 export default defineConfig(({ command }) => ({
   // BASE_PATH lets the same build run under a subpath (e.g. /powerprez/ on GitHub Pages).

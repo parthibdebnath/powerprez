@@ -50,7 +50,7 @@ On a shared computer, turn off **Stay signed in on this computer**. You stay sig
 
 - `api/_cloud.ts` holds the request handler, written against a small storage interface.
   - `api/cloud.ts` connects it to Vercel Blob. Saves use ETag-conditional writes (`ifMatch`), so two devices can never silently overwrite each other.
-  - In `npm run dev`, `scripts/cloudDevPlugin.ts` serves the same handler from a local `.cloud-dev/` folder. The site password there is `dev`; set `DEV_CLOUD_LOG=1` to log requests.
+  - In `npm run dev`, `devtools/cloudDevPlugin.ts` serves the same handler from a local `.cloud-dev/` folder. The site password there is `dev`; set `DEV_CLOUD_LOG=1` to log requests.
 - `src/io/cloud.ts` holds the sync engine. It hooks into `saveDoc` and `deleteDoc`, so every save path is covered.
 - `src/io/cloudCrypto.ts` handles key derivation and encryption.
 - `scripts/cloud-sync.mjs` runs two separate browser profiles against the dev server and checks the whole flow, end to end.
