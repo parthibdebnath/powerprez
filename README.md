@@ -102,7 +102,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | Script | What it checks |
 |---|---|
 | `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
-| `genie.mjs` | Genie build in/out really animates for shapes, text and images |
+| `genie-builds.mjs` | Genie build in/out really animates for shapes, text and images |
 | `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |
 | `morph-text-perf.mjs [throttle]` | Frame times of a letter-by-letter Morph on a long paragraph |
 | `cloud-sync.mjs` | Cloud library with two simulated devices: create, autosave, encryption at rest, sign-in elsewhere, media, live updates, offline edits, conflicts, deletions |
