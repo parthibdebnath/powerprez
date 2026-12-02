@@ -116,7 +116,7 @@ export function TextPanel({ els }: { els: SlideElement[] }) {
       <Section title="Text Box" defaultOpen={false}>
         <Row label="Fit">
           <PopUp value={body.autofit} onChange={(v) => setBody((b) => { b.autofit = v; })}
-            options={[{ value: 'resize', label: 'Resize Box to Fit Text' }, { value: 'shrink', label: 'Shrink Text on Overflow' }, { value: 'none', label: 'Do Not Autofit' }]} />
+            options={[{ value: 'resize', label: 'Resize Box to Fit Text' }, { value: 'hug', label: 'Fit Box Tightly Around Text' }, { value: 'shrink', label: 'Shrink Text on Overflow' }, { value: 'none', label: 'Do Not Autofit' }]} />
         </Row>
         <Row label="Inset">
           <NumberField value={body.padding[1]} min={0} max={400} width={64} scrub="↔" onChange={(v) => setBody((b) => { b.padding = [b.padding[0], v, b.padding[2], v]; }, 'pad')} />

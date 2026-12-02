@@ -125,7 +125,9 @@ export function Shine({ el, glass, d, theme, evenodd, uid, children }: { el: Sha
   );
 }
 
-const LAYER: CSSProperties = { position: 'absolute', inset: 0, willChange: 'transform', pointerEvents: 'none' };
+const LAYER: CSSProperties = { position: 'absolute', inset: 0, pointerEvents: 'none' };
+// (no own compositing layer: measured, the CPU blending a layer every frame costs more than redrawing
+//  the lens now that its shadow is a cached image)
 
 const shadowCache = new Map<string, { url: string; pad: number }>();
 /**
@@ -208,8 +210,6 @@ export const GlassView = memo(function GlassView({ el, d, theme, evenodd }: { el
   const tintAmount = settings(g).tintAmount + (under ? 0 : 0.18); // no view beneath (e.g. mid-Morph): look frosted
 
   return (
-    // One layer of its own: edits and animation elsewhere on the slide never make the lens's filters
-    // run again. (More layers cost more than they save when the CPU composites them.)
     <div style={LAYER}>
       {el.shadow && <GlassShadow el={el} d={d} theme={theme} evenodd={evenodd} />}
       <div style={{ position: 'absolute', inset: 0 }}>

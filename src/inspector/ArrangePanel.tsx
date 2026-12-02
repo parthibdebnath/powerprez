@@ -33,7 +33,12 @@ export function ArrangePanel({ els: localEls }: { els: SlideElement[] }) {
       const n = { ...b };
       if (k === 'w') { n.w = v; if (lockAspect) n.h = v / ar; } else { n.h = v; if (lockAspect) n.w = v * ar; }
       return n; // keeps top-left, like PowerPoint and Keynote
-    }, 'size-' + k, (x) => { if (x.type === 'text' && k === 'h' && x.text.autofit === 'resize') x.text.autofit = 'none'; });
+    }, 'size-' + k, (x) => {
+      const t = x.type === 'text' ? x.text : x.type === 'shape' ? x.text : null;
+      // typing a size takes over from the automatic one (a width keeps the height following the text)
+      if (t && t.autofit === 'resize' && k === 'h') t.autofit = 'none';
+      if (t && t.autofit === 'hug') t.autofit = k === 'w' ? 'resize' : 'none';
+    });
   };
 
   return (

@@ -33,10 +33,11 @@ export function textContentStyle(body: TextBody, theme: Theme): CSSProperties {
     ['--pspace' as string]: `${s.paragraphSpacing}px`,
     columnCount: body.columns && body.columns > 1 ? body.columns : undefined,
     columnGap: body.columns && body.columns > 1 ? '1.2em' : undefined,
-    width: '100%',
+    // hug: lines only break where typed, and the box is sized to the text (Canvas measures it)
+    width: body.autofit === 'hug' ? 'max-content' : '100%',
     flexShrink: 0,
-    overflowWrap: 'break-word',
-    whiteSpace: 'pre-wrap',
+    overflowWrap: body.autofit === 'hug' ? 'normal' : 'break-word',
+    whiteSpace: body.autofit === 'hug' ? 'pre' : 'pre-wrap',
   };
 }
 

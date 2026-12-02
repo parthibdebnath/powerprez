@@ -5,6 +5,7 @@ import {
 } from '../store/editor';
 import { worldify, setWorldBox, findDeep, pathTo, fitGroup, bakeScale, worldBox, type RB } from '../model/groupGeom';
 import { SlideView } from '../render/SlideView';
+import { textInset } from '../model/shapes';
 import { ElementView, TableView, elementBoxStyle, EditingTextCtx } from '../render/ElementView';
 import { TextEditor, setPendingCaret } from './TextEditor';
 import { TableCellEditor } from './TableCellEditor';
@@ -31,6 +32,12 @@ export interface DragInfo { text: string; x: number; y: number }
 
 /** Editor-only: let objects extend past the slide edge instead of being cut off. */
 const UNCLIPPED = { overflow: 'visible', contain: 'layout style' } as const;
+
+/** Text body whose box follows its text (Resize Box to Fit Text / Fit Box Tightly Around Text). */
+function fitBody(e: SlideElement) {
+  const t = e.type === 'text' ? e.text : e.type === 'shape' ? e.text : null;
+  return t && (t.autofit === 'resize' || t.autofit === 'hug') ? t : null;
+}
 
 export function Canvas() {
   const deck = useEditor((s) => s.deck)!;
@@ -162,13 +169,13 @@ export function Canvas() {
   const textSig = useMemo(() => {
     if (!slide) return '';
     let sig = editingId || '';
-    const walk = (els: SlideElement[]) => { for (const e of els) { if (e.type === 'text' && e.text.autofit === 'resize') sig += `|${e.id}:${e.w}:${e.h}`; else if (e.type === 'group') walk(e.children); } };
+    const walk = (els: SlideElement[]) => { for (const e of els) { const t = fitBody(e); if (t) sig += `|${e.id}:${t.autofit}:${e.w}:${e.h}`; else if (e.type === 'group') walk(e.children); } };
     walk(slide.elements);
     return sig;
   }, [slide, editingId]);
   const textBodies = useMemo(() => {
     const out: unknown[] = [];
-    const walk = (els: SlideElement[]) => { for (const e of els) { if (e.type === 'text') out.push(e.text); else if (e.type === 'group') walk(e.children); } };
+    const walk = (els: SlideElement[]) => { for (const e of els) { if (e.type === 'text') out.push(e.text); else if (e.type === 'shape' && e.text) out.push(e.text); else if (e.type === 'group') walk(e.children); } };
     if (slide) walk(slide.elements);
     return out;
   }, [slide]);
@@ -181,29 +188,40 @@ export function Canvas() {
     const stage = stageRef.current;
     if (!stage || !slide) return;
     const measure = () => {
-      const fixes: [string, number][] = [];
+      const fixes: [string, { x: number; w: number; h: number }][] = [];
       const all: SlideElement[] = [];
       const walk = (els: SlideElement[]) => { for (const e of els) { all.push(e); if (e.type === 'group') walk(e.children); } };
       walk(slide.elements);
       for (const e of all) {
-        if (e.type !== 'text' || e.text.autofit !== 'resize') continue;
+        const t = fitBody(e);
+        if (!t) continue;
         const host = stage.querySelector<HTMLElement>(`[data-el="${CSS.escape(e.id)}"] .tb`) ||
           (editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : null);
         const node = editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : host;
         if (!node) continue;
-        const hh = Math.ceil(node.offsetHeight + e.text.padding[0] + e.text.padding[2]);
-        if (Math.abs(hh - e.h) > 0.5) fixes.push([e.id, hh]);
+        // a shape's text sits in an inset area (e.g. inside an oval): size the shape so that area fits
+        const [it, ir, ib, il] = e.type === 'shape' ? textInset(e.shape) : [0, 0, 0, 0];
+        const [pt, pr, pb, pl] = t.padding;
+        const hh = Math.ceil((node.offsetHeight + pt + pb) / Math.max(0.2, 1 - it - ib));
+        let w = e.w, x = e.x;
+        if (t.autofit === 'hug') {
+          w = Math.max(8, Math.ceil((node.offsetWidth + pl + pr) / Math.max(0.2, 1 - il - ir)));
+          // keep the side the text is aligned to where it was
+          const a = t.style.align;
+          x = a === 'center' ? e.x + (e.w - w) / 2 : a === 'right' ? e.x + e.w - w : e.x;
+        }
+        if (Math.abs(hh - e.h) > 0.5 || Math.abs(w - e.w) > 0.5) fixes.push([e.id, { x, w, h: hh }]);
       }
       if (fixes.length) {
         const st = useEditor.getState();
         update((d) => {
           const s = findSlide(d, st.slideId);
           if (!s) return;
-          for (const [id, h] of fixes) {
+          for (const [id, f] of fixes) {
             const els = s.elements as SlideElement[];
             const el = findDeep(els, id);
             if (!el) continue;
-            el.h = h;
+            el.h = f.h; el.w = f.w; el.x = f.x;
             const chain = pathTo(els, id) || [];
             for (let i = chain.length - 1; i >= 0; i--) fitGroup(chain[i]); // keep enclosing groups tight
           }
@@ -387,7 +405,13 @@ export function Canvas() {
           }
         });
         const vertical = HANDLE_DIR[o.handle][1] !== 0;
-        applyBoxes(boxes, (el) => { if (el.type === 'text' && el.text.autofit === 'resize' && vertical) el.text.autofit = 'none'; });
+        applyBoxes(boxes, (el) => {
+          const t = el.type === 'text' ? el.text : el.type === 'shape' ? el.text : null;
+          if (!t) return;
+          // dragging a size takes over: height → no autofit; width of a hugging box → wrap at that width
+          if (t.autofit === 'resize' && vertical) t.autofit = 'none';
+          if (t.autofit === 'hug') t.autofit = vertical ? 'none' : 'resize';
+        });
         setGuides(gs);
         setInfo({ text: `w ${Math.round(nb.w)}  h ${Math.round(nb.h)}`, x: cx, y: cy });
       });

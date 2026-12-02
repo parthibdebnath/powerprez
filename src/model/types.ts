@@ -57,7 +57,9 @@ export type ShapeKind =
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 export type VAlign = 'top' | 'middle' | 'bottom';
-export type Autofit = 'none' | 'shrink' | 'resize';
+/** resize: height follows the text (wraps at the box width). hug: width and height hug the text
+ *  (lines break only where typed). shrink: text scales down to fit. */
+export type Autofit = 'none' | 'shrink' | 'resize' | 'hug';
 
 export interface TextStyle {
   fontFamily: string;

@@ -8,11 +8,11 @@ import {
 import { easing as getEasing } from './easing';
 import { shapePath, textInset, EVENODD } from '../model/shapes';
 import { ElementContent, HiddenCtx, GifCtx, MirrorCtx, usePlaybackUrl, cropStyle, imageFilterCss, LineView, SvgPaint, paintRef } from '../render/ElementView';
-import { Shine, displacementMap, settings as glassSettings, ROUND } from '../render/Glass';
+import { Shine, GlassShadow, displacementMap, settings as glassSettings, ROUND } from '../render/Glass';
 import { ChartView } from '../render/ChartView';
 import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
-import { dashArray, linearEndpoints, shadowFilter } from '../render/fill';
+import { dashArray, linearEndpoints } from '../render/fill';
 import { lerp, clamp, mixColor, resolveColor, parseColor, aabb, type Box } from '../model/util';
 
 // ============================================================================
@@ -624,40 +624,56 @@ const GlassMorphItem = memo(function GlassMorphItem({ a, b, theme, width, height
   const evenodd = EVENODD.has(B.shape);
   const tintA = resolveColor(gA.tint || '#ffffff', theme), tintB = resolveColor(gB.tint || '#ffffff', theme);
   const outer = useRef<HTMLDivElement>(null), clip = useRef<HTMLDivElement>(null), wrap = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null), tint = useRef<HTMLDivElement>(null), shine = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null), tint = useRef<HTMLDivElement>(null), shine = useRef<HTMLDivElement>(null), shadowBox = useRef<HTMLDivElement>(null);
   const fil = useRef<SVGFilterElement>(null), img = useRef<SVGFEImageElement>(null), disp = useRef<SVGFEDisplacementMapElement>(null), blur = useRef<SVGFEGaussianBlurElement>(null);
 
+  // Only touch what changed since the last frame: a lens that stays put while the slide morphs
+  // beneath it then costs just the redraw of its view (no new clip path, filter or layout).
+  const last = useRef(new Map<string, string>());
+  const put = (key: string, val: string, apply: (v: string) => void) => { if (last.current.get(key) !== val) { last.current.set(key, val); apply(val); } };
   useFrame((e, p) => {
     const s = a && b ? lerpBox(bA, bB, e) : bA;
-    const o = outer.current;
-    if (!o || !clip.current || !wrap.current || !inner.current) return;
+    const o = outer.current, cl = clip.current, wr = wrap.current, inn = inner.current;
+    if (!o || !cl || !wr || !inn) return;
     const m = lerp(sA.m, sB.m, e), refr = lerp(sA.refr, sB.refr, e), frost = lerp(sA.frost, sB.frost, e);
-    o.style.transform = boxTransform({ ...s, rot: s.rot, sx: s.sx, sy: s.sy });
-    o.style.width = s.w + 'px'; o.style.height = s.h + 'px';
-    o.style.opacity = String(a && b ? s.opacity : smooth(a ? fadeOut(p) : fadeIn(p)) * (A.opacity ?? 1));
-    clip.current.style.clipPath = `path(${evenodd ? 'evenodd, ' : ''}"${shapePath(B.shape, s.w, s.h, lerp(A.adj, B.adj, e))}")`;
+    put('tf', boxTransform(s), (v) => { o.style.transform = v; });
+    put('size', `${s.w}|${s.h}`, () => { o.style.width = s.w + 'px'; o.style.height = s.h + 'px'; });
+    put('op', String(a && b ? s.opacity : smooth(a ? fadeOut(p) : fadeIn(p)) * (A.opacity ?? 1)), (v) => { o.style.opacity = v; });
+    const adj = lerp(A.adj, B.adj, e);
+    put('clip', `${s.w}|${s.h}|${adj}`, () => { cl.style.clipPath = `path(${evenodd ? 'evenodd, ' : ''}"${shapePath(B.shape, s.w, s.h, adj)}")`; });
     const scale = refr * Math.min(s.w, s.h) * 0.32;
     const M = Math.ceil(scale / 2 + frost * 2 + 2);
-    Object.assign(wrap.current.style, { left: -M + 'px', top: -M + 'px', width: s.w + 2 * M + 'px', height: s.h + 2 * M + 'px' });
-    const iv = inner.current.style;
-    iv.left = M - s.x + 'px'; iv.top = M - s.y + 'px';
-    iv.transformOrigin = `${s.x + s.w / 2}px ${s.y + s.h / 2}px`;
+    put('wrap', `${M}|${s.w}|${s.h}`, () => Object.assign(wr.style, { left: -M + 'px', top: -M + 'px', width: s.w + 2 * M + 'px', height: s.h + 2 * M + 'px' }));
+    // the view: positioned by transform (no layout), magnified about the lens centre
     const flip = s.sx !== 1 || s.sy !== 1 ? `scale(${Math.sign(s.sx) || 1},${Math.sign(s.sy) || 1}) ` : '';
-    iv.transform = `${flip}${s.rot ? `rotate(${-s.rot}deg) ` : ''}scale(${m})`;
-    if (fil.current) { fil.current.setAttribute('width', String(s.w + 2 * M)); fil.current.setAttribute('height', String(s.h + 2 * M)); }
-    if (img.current) { img.current.setAttribute('x', String(M)); img.current.setAttribute('y', String(M)); img.current.setAttribute('width', String(s.w)); img.current.setAttribute('height', String(s.h)); }
-    if (disp.current) disp.current.setAttribute('scale', String(scale));
-    if (blur.current) blur.current.setAttribute('stdDeviation', String(frost / 2));
-    if (tint.current) { tint.current.style.opacity = String(lerp(sA.tintAmount, sB.tintAmount, e)); tint.current.style.background = tintA === tintB ? tintB : mixColor(tintA, tintB, e); }
-    if (shine.current) shine.current.style.transform = `scale(${s.w / B.w},${s.h / B.h})`;
+    put('origin', `${s.x + s.w / 2}px ${s.y + s.h / 2}px`, (v) => { inn.style.transformOrigin = v; });
+    put('view', `translate(${M - s.x}px,${M - s.y}px) ${flip}${s.rot ? `rotate(${-s.rot}deg) ` : ''}scale(${m})`, (v) => { inn.style.transform = v; });
+    put('filter', `${s.w}|${s.h}|${M}|${scale}|${frost}`, () => {
+      fil.current?.setAttribute('width', String(s.w + 2 * M)); fil.current?.setAttribute('height', String(s.h + 2 * M));
+      if (img.current) { img.current.setAttribute('x', String(M)); img.current.setAttribute('y', String(M)); img.current.setAttribute('width', String(s.w)); img.current.setAttribute('height', String(s.h)); }
+      disp.current?.setAttribute('scale', String(scale));
+      blur.current?.setAttribute('stdDeviation', String(frost / 2));
+    });
+    if (tint.current) {
+      const t = tint.current;
+      put('tintO', String(lerp(sA.tintAmount, sB.tintAmount, e)), (v) => { t.style.opacity = v; });
+      put('tintC', tintA === tintB ? tintB : mixColor(tintA, tintB, e), (v) => { t.style.background = v; });
+    }
+    put('shine', `scale(${s.w / B.w},${s.h / B.h})`, (v) => { if (shine.current) shine.current.style.transform = v; if (shadowBox.current) shadowBox.current.style.transform = v; });
   });
 
   return (
-    <div ref={outer} className="mo-item" style={{ width: B.w, height: B.h, filter: shadowFilter(B.shadow ?? A.shadow, theme) }}>
+    <div ref={outer} className="mo-item" style={{ width: B.w, height: B.h }}>
+      {/* shadow from the cached image, scaled with the lens (no blur filter re-run every frame) */}
+      {(B.shadow ?? A.shadow) && (
+        <div ref={shadowBox} style={{ position: 'absolute', left: 0, top: 0, width: B.w, height: B.h, transformOrigin: '0 0' }}>
+          <GlassShadow el={B.shadow ? B : { ...B, shadow: A.shadow }} d={shapePath(B.shape, B.w, B.h, B.adj)} theme={theme} evenodd={evenodd} />
+        </div>
+      )}
       <div ref={clip} style={{ position: 'absolute', inset: 0 }}>
         <div ref={wrap} style={{ position: 'absolute', filter: filterOn ? `url(#${uid})` : undefined }}>
           <MirrorCtx.Provider value={true}>
-            <div ref={inner} aria-hidden style={{ position: 'absolute', width, height }}>{below}</div>
+            <div ref={inner} aria-hidden style={{ position: 'absolute', left: 0, top: 0, width, height }}>{below}</div>
           </MirrorCtx.Provider>
         </div>
         <div ref={tint} style={{ position: 'absolute', inset: 0, background: tintB }} />
