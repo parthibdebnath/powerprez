@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Play, Trash2, ChevronUp, ChevronDown, Plus } from 'lucide-react';
-import type { Animation, Direction, TransitionType, SlideElement } from '../model/types';
+import { useEffect, useState } from 'react';
+import { Play, Trash2, ChevronUp, ChevronDown, Plus, Square, Volume2 } from 'lucide-react';
+import type { Animation, Direction, TransitionType, SlideElement, Sound } from '../model/types';
+import { loadAssetUrl } from '../io/db';
 import { useEditor, select } from '../store/editor';
 import { findDeep } from '../model/groupGeom';
 import { Section, Row, PopUp, NumberField, Segmented, Slider, Switch } from '../ui/controls';
@@ -109,6 +110,10 @@ function TransitionPanel() {
           <button className="btn" onClick={C.applyTransitionToAll}>Apply to All Slides</button>
         </Section>
       )}
+      <Section title="Sound">
+        <SoundOptions sound={t.sound} what="Transition" keyBase="tsnd" onChange={(snd, key) => C.setTransition({ sound: snd }, undefined, key)} />
+        {t.sound && <div className="insp-cap">Plays each time the slideshow moves on to this slide{t.type === 'none' ? ', even with no transition' : ''}.</div>}
+      </Section>
       <Section title="Advance">
         <Row label="Start">
           <PopUp<string> value={slide.passThrough ? 'through' : slide.advanceAfter == null ? 'click' : 'auto'}
@@ -237,6 +242,7 @@ function AnimEditor({ a }: { a: Animation }) {
         <PopUp<string> value={a.easing || 'default'} onChange={(e) => set({ easing: e === 'default' ? undefined : (e as Animation['easing']) })}
           options={[{ value: 'default', label: 'Default' }, { value: 'smooth', label: 'Ease In & Out' }, { value: 'easeOut', label: 'Ease Out' }, { value: 'easeIn', label: 'Ease In' }, { value: 'linear', label: 'Linear' }, { value: 'spring', label: 'Spring' }, { value: 'bounce', label: 'Bounce' }]} />
       </Row>}
+      <SoundOptions sound={a.sound} what="Effect" keyBase={'snd' + a.id} onChange={(snd, key) => set({ sound: snd }, key)} />
     </div>
   );
 }
@@ -300,7 +306,7 @@ function BuildOrder({ selected }: { selected: string | null }) {
             <div key={a.id} className={'build-item' + (selected === a.id ? ' on' : '')} onClick={() => { useEditor.setState({ selectedAnimId: a.id }); if (el) select([el.id]); }}>
               <span className={'build-step ' + a.kind}>{a.trigger === 'click' ? step : a.trigger === 'with' ? '＋' : '→'}</span>
               <span className="build-name">{elementLabel(el)}</span>
-              <span className="build-eff">{effectLabel(a)}</span>
+              <span className="build-eff">{effectLabel(a)}{a.sound ? ' ♪' : ''}</span>
               <span className="build-move">
                 <button className="btn icon plain" disabled={i === 0} onClick={(e) => { e.stopPropagation(); C.moveAnimation(a.id, i - 1); }}><ChevronUp size={12} /></button>
                 <button className="btn icon plain" disabled={i === slide.animations.length - 1} onClick={(e) => { e.stopPropagation(); C.moveAnimation(a.id, i + 1); }}><ChevronDown size={12} /></button>
@@ -314,3 +320,70 @@ function BuildOrder({ selected }: { selected: string | null }) {
   );
 }
 
+
+// ============================== Sounds ==============================
+
+/** One clip auditioned at a time from the inspector. */
+let audition: { el: HTMLAudioElement; id: string } | null = null;
+const auditionListeners = new Set<() => void>();
+function stopAudition() { audition?.el.pause(); audition = null; auditionListeners.forEach((l) => l()); }
+async function startAudition(s: Sound) {
+  stopAudition();
+  const url = await loadAssetUrl(s.assetId);
+  if (!url) return;
+  const el = new Audio(url);
+  el.volume = Math.max(0, Math.min(1, s.volume ?? 1));
+  audition = { el, id: s.assetId };
+  el.onended = () => { if (audition?.el === el) stopAudition(); };
+  el.play().catch(stopAudition);
+  auditionListeners.forEach((l) => l());
+}
+
+/** Sound for a build or a transition: pick a file (or one already in the deck), when it plays
+ *  relative to the effect, volume, delay and looping. */
+function SoundOptions({ sound, onChange, what, keyBase }: { sound: Sound | null | undefined; onChange: (s: Sound | null, key?: string) => void; what: string; keyBase: string }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const l = () => tick((n) => n + 1); auditionListeners.add(l); return () => { auditionListeners.delete(l); }; }, []);
+  useEffect(() => () => { if (audition && audition.id === sound?.assetId) stopAudition(); }, [sound?.assetId]);
+  const known = C.deckSounds();
+  const pick = async (v: string) => {
+    if (v === 'none') { onChange(null); return; }
+    if (v === 'choose') { const s = await C.chooseSound(); if (s) onChange({ ...s, when: sound?.when ?? 'with', volume: sound?.volume ?? 1, delay: sound?.delay, loop: sound?.loop }); return; }
+    const k = known.find((x) => x.assetId === v);
+    if (k) onChange({ ...(sound ?? { when: 'with', volume: 1 }), assetId: k.assetId, name: k.name });
+  };
+  const set = (p: Partial<Sound>, key?: string) => sound && onChange({ ...sound, ...p }, key);
+  const playingThis = !!sound && audition?.id === sound.assetId;
+  return (
+    <>
+      <Row label="Sound">
+        <PopUp<string> value={sound?.assetId ?? 'none'} onChange={pick}
+          options={[{ value: 'none', label: 'None' }, ...(known.length ? ['sep' as const, ...known.map((k) => ({ value: k.assetId, label: k.name || 'Sound' }))] : []), 'sep', { value: 'choose', label: 'Choose Audio File…' }]} />
+        {sound && (
+          <button className="btn icon plain" title={playingThis ? 'Stop' : 'Listen'} onClick={() => (playingThis ? stopAudition() : startAudition(sound))}>
+            {playingThis ? <Square size={11} fill="currentColor" /> : <Volume2 size={13} />}
+          </button>
+        )}
+      </Row>
+      {sound && (
+        <>
+          <Row label="Plays">
+            <Segmented<string> full value={sound.when ?? 'with'} onChange={(v) => set({ when: v as 'with' | 'after' })}
+              options={[{ value: 'with', label: 'Together' }, { value: 'after', label: 'Afterwards' }]} />
+          </Row>
+          <div className="insp-cap" style={{ textAlign: 'left', marginTop: -4 }}>{sound.when === 'after' ? `Starts once the ${what.toLowerCase()} has finished.` : `Starts with the ${what.toLowerCase()}.`}{sound.delay ? ` Then waits ${sec(sound.delay)} s.` : ''}</div>
+          <Row label="Volume">
+            <Slider value={Math.round((sound.volume ?? 1) * 100)} min={0} max={100} step={1} onChange={(v) => set({ volume: v / 100 }, keyBase + 'vol')} />
+            <NumberField value={Math.round((sound.volume ?? 1) * 100)} min={0} max={100} step={5} precision={0} unit="%" width={64} onChange={(v) => set({ volume: v / 100 }, keyBase + 'vol')} />
+          </Row>
+          <Row label="Wait">
+            <NumberField value={sec(sound.delay ?? 0)} min={0} max={600} step={0.1} precision={2} unit="s" width={70} onChange={(v) => set({ delay: Math.round(v * 1000) || undefined }, keyBase + 'sdl')} />
+          </Row>
+          <Row label="Loop">
+            <Switch checked={!!sound.loop} onChange={(v) => set({ loop: v || undefined })} /><span className="label-2 small">Until the next slide</span>
+          </Row>
+        </>
+      )}
+    </>
+  );
+}

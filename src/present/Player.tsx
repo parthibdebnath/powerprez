@@ -5,6 +5,7 @@ import { GifCtx } from '../render/ElementView';
 import { preloadAnimated, playbackUrlSync } from '../render/animatedImages';
 import type { SlideElement } from '../model/types';
 import { MorphStage, CATCH_UP_MS } from '../engine/MorphStage';
+import { SoundBoard } from '../engine/sounds';
 import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type Step, type Persist } from '../engine/animations';
 import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
@@ -56,6 +57,8 @@ interface Props {
   children?: ReactNode;
   /** Skip transitions + builds. */
   instant?: boolean;
+  /** Play the sound clips of transitions and builds (default true; off for a silent mirror). */
+  sounds?: boolean;
   className?: string;
 }
 
@@ -86,7 +89,7 @@ function whenIdle(fn: () => void): () => void {
   return () => { cancelAnimationFrame(raf); if (h && w.cancelIdleCallback) w.cancelIdleCallback(h); if (t) clearTimeout(t); };
 }
 
-export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, interactive = true, pointer, onAction, children, instant, className }, ref) {
+export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, interactive = true, pointer, onAction, children, instant, className, sounds = true }, ref) {
   const W = deck.width, H = deck.height, theme = deck.theme;
   const usePointer = pointer ?? interactive;
   const N = deck.slides.length;
@@ -181,6 +184,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     return cb;
   };
   const runningAnims = useRef<Animation[]>([]);
+  const board = useRef<SoundBoard | null>(null);
   const loopAnims = useRef<{ anim: Animation; step: number; slideId: string }[]>([]);
   const keySeq = useRef(0);
   const ixCtl = useRef<InteractionController | null>(null);
@@ -297,6 +301,13 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     setPlaying(null);
     // Cancel after React commits the new hidden set / persist (next frame) to avoid a flash.
     requestAnimationFrame(() => anims.forEach((a) => a.cancel()));
+    // Last build of an in-between slide: go straight on in this same update (no frame between).
+    const h = handOffRef.current;
+    if (p && h && !h.instant && h.slide.passThrough && !h.slide.returnAfter && (h.slide.advanceAfter ?? 0) === 0 && p.step + 1 >= h.steps && h.next < h.N) {
+      pendingStart.current = chainEnd.current?.t ?? performance.now();
+      startSlideRef.current(h.next, true, 0, undefined, passEndRef.current.get(h.slide.id)?.hidden);
+      pendingStart.current = null;
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -311,6 +322,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       const node = root.querySelector<HTMLElement>(`[data-el="${CSS.escape(anim.elementId)}"]`);
       const el = findDeep(slide.elements, anim.elementId);
       if (!node || !el) continue;
+      if (anim.sound) board.current?.play(anim.sound, slide.id, anim.sound.when === 'after' ? start + (anim.loop ? anim.duration : duration) : start);
       const base = persist.get(el.id) || NO_PERSIST;
       const spec = effectKeyframes(anim, el, W, H, base, accent);
       if (spec.persist) persist.set(el.id, { ...base, ...spec.persist });
@@ -358,7 +370,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   }, []);
 
   // ---------- Transitions ----------
-  const startSlide = useCallback((toIdx: number, withTransition: boolean, toStep: number | 'end' = 0, zoom?: ZoomSpec) => {
+  const startSlide = useCallback((toIdx: number, withTransition: boolean, toStep: number | 'end' = 0, zoom?: ZoomSpec, fromHiddenNow?: Set<string>) => {
     if (toIdx < 0) return;
     ixCtl.current?.reset();
     hovered.current.clear();
@@ -367,6 +379,12 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     const toSteps = stepsBySlide.get(to.id) || [];
     const t = to.transition;
     const st = toStep === 'end' ? toSteps.length : Math.min(toStep, toSteps.length);
+    // Its transition sound plays whenever the show moves on to it (even with no visible effect).
+    if (withTransition && !ended && slide && slide.id !== to.id && t.sound) {
+      const runs = !instant && (zoom || (t.type !== 'none' && t.duration > 0));
+      const late = pendingStart.current != null ? Math.max(0, performance.now() - pendingStart.current) : 0;
+      board.current?.play(t.sound, to.id, Math.max(0, (t.sound.when === 'after' && runs ? (zoom ? ZOOM_MS : t.duration) : 0) - late));
+    }
     if (withTransition && !instant && (zoom || (t.type !== 'none' && t.duration > 0)) && !ended && slide && slide.id !== to.id) {
       const toHidden = st === 0 ? initHidden.get(to.id) || EMPTY : withIx(to.id, stateAfter(to, toSteps, st).hidden);
       // Through an in-between slide the motion flows on instead of stopping and starting again
@@ -378,7 +396,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
         const leave = toIdx === nextOf(slideIdx) && flowsOn(toIdx);
         easing = arrive && leave ? 'linear' : arrive ? 'flowIn' : leave ? 'flowOut' : t.easing;
       }
-      setTrans({ from: slideIdx, to: toIdx, fromHidden: baseState.hidden, toHidden, key: ++keySeq.current, zoom, easing, startAt: pendingStart.current ?? undefined });
+      setTrans({ from: slideIdx, to: toIdx, fromHidden: fromHiddenNow ?? baseState.hidden, toHidden, key: ++keySeq.current, zoom, easing, startAt: pendingStart.current ?? undefined });
     } else setTrans(null);
     pendingStart.current = null;
     chainEnd.current = null;
@@ -387,6 +405,11 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     setPlaying(null);
   }, [N, deck.slides, stepsBySlide, instant, ended, slide, slideIdx, baseState, initHidden, withIx, flowsOn, nextOf]);
 
+  // What finishStep needs to hand an in-between slide straight on after its last build.
+  const handOffRef = useRef<{ slide: Slide; steps: number; next: number; N: number; instant?: boolean } | null>(null);
+  handOffRef.current = slide && !ended ? { slide, steps: steps.length, next: nextOf(slideIdx), N, instant } : null;
+  const passEndRef = useRef(passEnd);
+  passEndRef.current = passEnd;
   const transRef = useRef(trans);
   transRef.current = trans;
   /** A transition finished; `endedAt` is when its timeline ended (for chaining on without a gap). */
@@ -629,6 +652,28 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     });
   }, [slideIdx, step, trans, ended, playing]);
   useEffect(() => () => { loopAnims.current.forEach((l) => l.anim.cancel()); loopAnims.current = []; }, []);
+
+  // ---------- Sounds ----------
+  useEffect(() => {
+    if (!sounds || instant) return;
+    const b = new SoundBoard();
+    board.current = b;
+    // The first slide's transition sound plays as the show starts.
+    const first = deck.slides[startIndex];
+    if (first) b.play(first.transition.sound, first.id, 0);
+    if (import.meta.env.DEV || new URLSearchParams(location.search).has('qa')) (window as unknown as { __ppSounds?: SoundBoard }).__ppSounds = b;
+    return () => { b.dispose(); if (board.current === b) board.current = null; };
+  }, [sounds, instant]); // eslint-disable-line
+  // Leaving a slide cancels its clips that haven't started and stops its loops.
+  useEffect(() => {
+    const id = slide?.id;
+    return () => { if (id) board.current?.leave(id); };
+  }, [slide?.id]);
+  // Load the clips this slide and the next ones can play, so they start at once.
+  useEffect(() => {
+    if (!slide) return;
+    board.current?.prepare([slide, nextSlide, ...(nextSlide?.passThrough ? chainAfter(nextIdx).map((j) => deck.slides[j]) : [])]);
+  }, [slide, nextSlide]); // eslint-disable-line
 
   // ---------- Auto advance ----------
   useEffect(() => {

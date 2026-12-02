@@ -22,6 +22,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - Kinetic type: letters or words rise, drop, focus, assemble, fall or scatter.
   - VFX-style looks: glitch, neon flicker, 3D flips and unfolds, light speed and elastic.
   - Creature motion: walk in/out (stepping, rocking, hopping) and swim in/out (waves), also in place and along motion paths.
+  - Sound clips on builds and transitions: play with the effect or once it finishes, with volume, a wait and looping until the next slide. Clips are stored with the deck, so they travel with saved files, the cloud and published links. The presenter view stays silent; sound comes from the slideshow or audience window.
 - **Interactivity.** Objects react while you present. See [docs/INTERACTIVITY.md](docs/INTERACTIVITY.md).
   - **Hover effects** (lift, grow, move, tilt, 3D turn, glow, spotlight, reveal…) play forward on hover and reverse when the pointer leaves.
   - **Click effects** toggle a state or play a one-shot. Neither kind advances the slide.
@@ -109,6 +110,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
 | `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes, typing, font changes, anchoring |
 | `passthrough-gap.mjs` | In-between slides hand off without a pause: frame-by-frame stillness at each join (fade, push, Morph, builds, chains, busy slides) |
+| `sounds.mjs [outdir]` | Sounds on builds and transitions: picks an audio file in the inspector, presents, and checks each clip starts on time, plays, loops and stops |
 | `gaits.mjs [outdir] [throttle]` | Walk / swim builds, in place and on a motion path: filmstrips and frame times |
 | `genie-builds.mjs` | Genie build in/out really animates for shapes, text and images |
 | `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |

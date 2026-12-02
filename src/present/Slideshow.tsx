@@ -261,7 +261,7 @@ function PresenterView({ deck, start, playerRef, state, setState, onAction, onNe
         <div className="pv-current">
           <div className="pv-label">Current — Slide {idx + 1} of {deck.slides.length}{buildsLeft > 0 ? ` · ${buildsLeft} build${buildsLeft > 1 ? 's' : ''} remaining` : ''}</div>
           <div className="pv-stage" onClick={onNext}>
-            <Player ref={playerRef} deck={deck} startIndex={start} interactive={false} pointer onAction={onAction} onState={setState} />
+            <Player ref={playerRef} deck={deck} startIndex={start} interactive={false} pointer onAction={onAction} onState={setState} sounds={false} />
           </div>
         </div>
         <div className="pv-side">

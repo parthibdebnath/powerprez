@@ -2,7 +2,7 @@ import type { Draft } from 'immer';
 import { GLASS_PRESETS } from '../render/Glass';
 import type {
   SlideElement, Slide, Deck, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
-  Interaction, InteractTrigger,
+  Interaction, InteractTrigger, Sound,
 } from '../model/types';
 import { makeInteraction } from '../engine/interactions';
 import {
@@ -176,6 +176,29 @@ export async function insertImageFiles(files: File[], at?: { x: number; y: numbe
 export async function chooseImage() {
   const files = await pickFiles('image/*');
   if (files.length) await insertImageFiles(files);
+}
+
+/** Pick an audio file for a build or transition sound; it's stored with the deck like any media. */
+export async function chooseSound(): Promise<Sound | null> {
+  const [f] = await pickFiles('audio/*');
+  if (!f) return null;
+  if (!f.type.startsWith('audio/')) { toast(`“${f.name}” isn’t an audio file`); return null; }
+  try {
+    const a = await importMedia(f);
+    registerAsset(a);
+    return { assetId: a.id, name: f.name.replace(/\.[^.]+$/, '') || 'Sound', volume: 1, when: 'with' };
+  } catch (e) {
+    console.error(e);
+    toast(`Couldn't import “${f.name}”`);
+    return null;
+  }
+}
+
+/** Sound clips already in this deck (to reuse one without picking the file again). */
+export function deckSounds(): Sound[] {
+  const seen = new Map<string, Sound>();
+  for (const s of deck().slides) for (const x of [s.transition.sound, ...s.animations.map((a) => a.sound)]) if (x?.assetId && !seen.has(x.assetId)) seen.set(x.assetId, x);
+  return [...seen.values()];
 }
 
 export async function chooseMedia() {
@@ -756,7 +779,7 @@ export function applyLayout(layoutId: string) {
   });
 }
 
-export function setTransition(patch: Partial<Slide['transition']>, slideIds?: string[]) {
+export function setTransition(patch: Partial<Slide['transition']>, slideIds?: string[], key?: string) {
   const s = S();
   const ids = slideIds ?? (s.slideSelection.length ? s.slideSelection : [s.slideId]);
   const set = new Set(ids);
@@ -768,7 +791,7 @@ export function setTransition(patch: Partial<Slide['transition']>, slideIds?: st
       }
       Object.assign(sl.transition, patch);
     });
-  }, { key: 'transition:' + Object.keys(patch).join() });
+  }, { key: key ?? 'transition:' + Object.keys(patch).join() });
 }
 
 export function applyTransitionToAll() {

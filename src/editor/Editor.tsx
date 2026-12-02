@@ -93,7 +93,7 @@ function PreviewOverlay() {
   if (!run || !deck || !slide) return null;
   const idx = deck.slides.indexOf(slide);
   const prev = deck.slides[idx - 1];
-  const mini = { ...deck, slides: prev ? [{ ...prev, hidden: false, animations: [] }, { ...slide, hidden: false }] : [{ ...slide, hidden: false }], settings: { ...deck.settings, loop: false } };
+  const mini = { ...deck, slides: prev ? [{ ...prev, hidden: false, animations: [], transition: { ...prev.transition, sound: null } }, { ...slide, hidden: false }] : [{ ...slide, hidden: false }], settings: { ...deck.settings, loop: false } };
   const rect = document.querySelector('.canvas-slide')?.getBoundingClientRect();
   if (!rect) return null;
   return (

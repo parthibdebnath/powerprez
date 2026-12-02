@@ -117,6 +117,21 @@ function cleanGlass(v: unknown): unknown {
   };
 }
 
+/** A sound clip on a build or transition: an asset id and numbers in range only. */
+function cleanSound(v: unknown): unknown {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.assetId !== 'string' || !r.assetId) return null;
+  return {
+    assetId: r.assetId.slice(0, 64),
+    name: typeof r.name === 'string' ? r.name.slice(0, 200) : undefined,
+    volume: finite(r.volume, 0, 1) ?? 1,
+    when: r.when === 'after' ? 'after' : 'with',
+    delay: finite(r.delay, 0, 600000) ?? 0,
+    loop: r.loop === true,
+  };
+}
+
 /** Sanitize every rich-text field in an untrusted deck in place. */
 export function sanitizeDeck<T>(deck: T): T {
   const visit = (o: unknown) => {
@@ -128,6 +143,7 @@ export function sanitizeDeck<T>(deck: T): T {
       if (k === 'html' && typeof v === 'string') rec[k] = sanitizeHtml(v);
       else if (k === 'interactions') rec[k] = cleanInteractions(v);
       else if (k === 'glass') rec[k] = cleanGlass(v);
+      else if (k === 'sound') rec[k] = cleanSound(v);
       else if (k === 'gait') rec[k] = v === 'walk' || v === 'swim' ? v : undefined;
       else if (k === 'gaitSize' || k === 'gaitCount') rec[k] = finite(v, 0, 2000);
       else if ((k === 'url' || k === 'href') && typeof v === 'string' && /^\s*javascript:/i.test(v)) rec[k] = '';

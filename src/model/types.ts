@@ -311,12 +311,30 @@ export type Direction = 'left' | 'right' | 'up' | 'down';
 
 export type MorphMode = 'objects' | 'words' | 'characters';
 
+/** A sound clip that plays with a transition or build, or once it has finished. */
+export interface Sound {
+  /** The audio file (an asset of the deck). */
+  assetId: ID;
+  /** File name, for the inspector. */
+  name?: string;
+  /** 0..1 (default 1). */
+  volume?: number;
+  /** Start together with the effect (default) or once it has finished. */
+  when?: 'with' | 'after';
+  /** Extra wait after that point (ms). */
+  delay?: number;
+  /** Repeat until the slide is left. */
+  loop?: boolean;
+}
+
 export interface Transition {
   type: TransitionType;
   duration: number; // ms
   direction: Direction;
   morphMode: MorphMode;
   easing: 'smooth' | 'linear' | 'easeIn' | 'easeOut' | 'spring';
+  /** Plays when the slide is moved to (with the transition, or after it). */
+  sound?: Sound | null;
 }
 
 // ---------- Animations (builds) ----------
@@ -365,6 +383,8 @@ export interface Animation {
   gaitSize?: number;
   /** Walk / swim: number of steps or waves (unset/0 = from distance). */
   gaitCount?: number;
+  /** Sound clip played with this build (or after it). */
+  sound?: Sound | null;
 }
 
 export interface Slide {
