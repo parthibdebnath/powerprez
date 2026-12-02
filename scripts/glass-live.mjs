@@ -53,7 +53,11 @@ const ids = await page.evaluate(() => {
     const s4 = JSON.parse(JSON.stringify(s3)); s4.id = rid();
     s4.transition = { ...s4.transition, type: 'morph', duration: 3000, morphMode: 'objects', easing: 'linear' };
     s4.elements = [{ ...sq, id: 'msq', x: 1000, y: 520, w: 120, h: 120, fill: { type: 'solid', color: '#30d158' } }, { ...stripes[2], id: 'mdot', x: 760, y: 420 }, { ...lens, id: 'mlens', x: 700, y: 300, w: 480, h: 480 }];
-    d.slides.push(s2, s3, s4);
+    // Slide 5 / 6: the same shape loses its glass, then gets it back (Morph between glass and plain)
+    const s5 = JSON.parse(JSON.stringify(s4)); s5.id = rid();
+    s5.elements = s5.elements.map((e) => (e.id === 'mlens' ? { ...e, glass: null, fill: { type: 'solid', color: '#0a84ff' } } : e));
+    const s6 = JSON.parse(JSON.stringify(s4)); s6.id = rid();
+    d.slides.push(s2, s3, s4, s5, s6);
   });
   return { lens: lens.id, title: t.id, sq: sq.id };
 });
@@ -123,6 +127,18 @@ check(morph && morph.lens && morph.copies > 0, `Morph: lens morphs with its own 
 console.log(`  Morph under a lens at ${throttle}x CPU: ${stats(ft3)}`);
 await sleep(2000);
 await page.screenshot({ path: `${out}/live-3-morph-end.png` });
+// 4) Morph from a glass shape to the same shape without glass, and back
+const errsBefore = logs.length;
+await page.keyboard.press('ArrowRight');
+await sleep(1500);
+await page.screenshot({ path: `${out}/live-4-glass-to-plain-mid.png` });
+await sleep(2200);
+await page.keyboard.press('ArrowRight');
+await sleep(1500);
+await page.screenshot({ path: `${out}/live-4-plain-to-glass-mid.png` });
+await sleep(2200);
+const crashed = await page.evaluate(() => /went wrong/i.test(document.body.textContent || ''));
+check(!crashed && logs.length === errsBefore, `Morph between a glass and a plain shape, both ways, without errors (${logs.slice(errsBefore).join(' | ') || 'none'})`);
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');
 console.log(logs.join('\n'));
 await browser.close();

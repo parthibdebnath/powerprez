@@ -130,8 +130,9 @@ await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 console.log(`fade into the glass slide at ${throttle}x CPU: ${stats(trans)}`);
 await sleep(1500);
 await page.screenshot({ path: `${out}/glass-4-show.png` });
-const shown = await page.evaluate(() => [...document.querySelectorAll('.player .glass-lens')].some((l) => l.querySelectorAll('.el').length > 0));
-check(shown, 'lens magnifies in the slideshow');
+// (the lens only copies what it can show; here it may sit over plain background after the drag test)
+const shown = await page.evaluate(() => [...document.querySelectorAll('.player .glass-lens')].some((l) => !!l.querySelector('[data-glass-mirror] .slide-bg')));
+check(shown, 'lens shows its magnified view in the slideshow');
 const idle = await frames(1500);
 console.log(`idle slideshow with lens: ${stats(idle)}`);
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');

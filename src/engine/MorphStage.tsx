@@ -663,7 +663,7 @@ const GlassMorphItem = memo(function GlassMorphItem({ a, b, theme, width, height
         <div ref={tint} style={{ position: 'absolute', inset: 0, background: tintB }} />
       </div>
       <div ref={shine} style={{ position: 'absolute', left: 0, top: 0, width: B.w, height: B.h, transformOrigin: '0 0' }}>
-        <Shine el={B} d={shapePath(B.shape, B.w, B.h, B.adj)} theme={theme} evenodd={evenodd} uid={uid + 's'} />
+        <Shine el={B} glass={gB} d={shapePath(B.shape, B.w, B.h, B.adj)} theme={theme} evenodd={evenodd} uid={uid + 's'} />
       </div>
       {filterOn && (
         <svg width={0} height={0} style={{ position: 'absolute' }}>

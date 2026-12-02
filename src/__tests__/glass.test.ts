@@ -44,3 +44,30 @@ describe('lens copies follow the slideshow', () => {
     expect(layer.translate).toBe('');
   });
 });
+
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react';
+import { SlideView } from '../render/SlideView';
+import { THEMES } from '../model/themes';
+import type { Slide, SlideElement } from '../model/types';
+
+describe('a lens only copies what it can show', () => {
+  it('keeps objects under its magnified view, drops the rest, keeps animated ones while presenting', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const box = (id: string, x: number, y: number): SlideElement => ({ id, type: 'shape', name: id, shape: 'rect', adj: 0, x, y, w: 100, h: 100, rot: 0, opacity: 1, fill: { type: 'solid', color: '#f00' }, stroke: null, text: null } as SlideElement);
+    const lens = { ...box('lens', 400, 400), w: 400, h: 400, shape: 'ellipse', fill: { type: 'none' }, glass: { magnify: 2, refraction: 0, frost: 0, tint: '#fff', tintAmount: 0, rim: 0, depth: 0 } } as SlideElement;
+    // lens centre (600,600); at 2x it shows 500..700 square
+    const slide = { id: 's', elements: [box('near', 560, 560), box('far', 1500, 100), box('mover', 1500, 900), lens], animations: [{ id: 'a', elementId: 'mover', kind: 'entrance', effect: 'flyIn', trigger: 'click', delay: 0, duration: 500, direction: 'left' }], transition: { type: 'none', duration: 0, direction: 'left', morphMode: 'objects', easing: 'smooth' } } as unknown as Slide;
+    const render = async (mode: 'edit' | 'present') => {
+      const host = document.createElement('div'); document.body.appendChild(host);
+      const root = createRoot(host);
+      await act(async () => { root.render(createElement(SlideView, { slide, theme: THEMES[0], width: 1920, height: 1080, mode })); });
+      const ids = [...host.querySelectorAll('[data-glass-mirror] [data-mirror]')].map((n) => (n as HTMLElement).dataset.mirror).sort();
+      await act(async () => root.unmount()); host.remove();
+      return ids;
+    };
+    expect(await render('edit')).toEqual(['near']);
+    expect(await render('present')).toEqual(['mover', 'near']);
+  });
+});
