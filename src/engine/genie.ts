@@ -71,9 +71,19 @@ export function prepareGenie(node: HTMLElement, el: SlideElement): Promise<Raste
   if (hit && hit.key === key) return hit.p;
   const pad = padOf(el);
   const p = (async () => {
+    // Capture a visible copy parked off the slide (same parent, so theme variables and fonts match).
+    // The object itself is usually hidden while its entrance build waits, and the snapshot copies every
+    // child's computed style, so capturing it directly produced a blank image: no Genie, just a pop-in.
+    const copy = node.cloneNode(true) as HTMLElement;
+    copy.removeAttribute('data-el');
+    copy.querySelectorAll('[data-el]').forEach((n) => n.removeAttribute('data-el'));
+    copy.classList.remove('genie-hidden');
+    copy.setAttribute('aria-hidden', 'true');
+    Object.assign(copy.style, { visibility: 'visible', opacity: '1', left: '-100000px', top: '0', transform: 'none', translate: 'none', scale: 'none', rotate: 'none', pointerEvents: 'none' });
     try {
+      node.parentElement!.appendChild(copy);
       const { toCanvas } = await import('html-to-image');
-      const canvas = await toCanvas(node, {
+      const canvas = await toCanvas(copy, {
         width: el.w + pad * 2, height: el.h + pad * 2, pixelRatio: k,
         // render the box at the capture origin, visible, without its slide placement
         // (the clone carries every computed property, including the logical insets that would
@@ -84,6 +94,8 @@ export function prepareGenie(node: HTMLElement, el: SlideElement): Promise<Raste
       return { canvas, k, pad };
     } catch {
       return null;
+    } finally {
+      copy.remove();
     }
   })();
   cache.set(node, { key, p });

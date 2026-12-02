@@ -39,7 +39,7 @@ interface Props {
 
 export const SlideView = memo(function SlideView({ slide, theme, width, height, mode, hiddenIds, renderOverride, style, className, children, slideNumber }: Props) {
   return (
-    <div className={'slide ' + (className || '')} style={{ position: 'absolute', left: 0, top: 0, width, height, overflow: 'hidden', ...themeVars(theme), ...style }}>
+    <div className={'slide ' + (className || '')} style={{ position: 'absolute', left: 0, top: 0, width, height, ...themeVars(theme), ...style }}>
       <SlideBackground fill={slideBackground(slide, theme)} theme={theme} />
       <HiddenCtx.Provider value={hiddenIds ?? null}>
         {slide.elements.map((el) => {

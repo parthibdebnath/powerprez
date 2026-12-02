@@ -615,12 +615,42 @@ const TokenItem = memo(function TokenItem({ list }: { list: TokenAnim[] }) {
     const sizeOnly = !!(t.a && t.b && t.a.text === t.b.text && noSize(t.a.css) === noSize(t.b.css));
     const twoStyles = !!(t.a && t.b && !sizeOnly && (t.a.css !== t.b.css || t.a.text !== t.b.text));
     const fa = t.a && fontPx(t.a.css), fb = t.b && fontPx(t.b.css);
-    return { twoStyles, colorLerp: !!(t.a && t.b && !twoStyles && t.a.color !== t.b.color), k: sizeOnly && fa && fb ? fb / fa : null };
+    return { twoStyles, colorLerp: !!(t.a && t.b && !twoStyles && t.a.color !== t.b.color), k: sizeOnly && fa && fb ? fb / fa : null, fb };
   }), [list]);
+  /** End frame: lay each glyph out like ordinary text (no transform, no layer) at its final size, so it is
+   *  drawn with the same pixel snapping as the slide's own text. Glyphs on their own GPU layer can land
+   *  a pixel off, which made thin glyphs like dashes visibly hop at the handover. */
+  const settle = (n: HTMLSpanElement, tok: Token, fontSize?: number) => {
+    n.dataset.settled = '1';
+    n.style.transform = 'none';
+    n.style.willChange = 'auto';
+    n.style.left = tok.x + 'px';
+    n.style.top = tok.y + 'px';
+    if (fontSize) n.style.fontSize = fontSize + 'px';
+    n.style.color = tok.color;
+    n.style.opacity = '1';
+  };
   useFrame((e, p) => {
+    if (p >= 1) {
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i], n = refs.current[i];
+        if (!n) continue;
+        if (!t.b) { n.style.opacity = '0'; continue; }
+        if (t.a && meta[i].twoStyles) { n.style.opacity = '0'; const nb = refsB.current[i]; if (nb) settle(nb, t.b); continue; }
+        settle(n, t.b, t.a && meta[i].k != null && meta[i].k !== 1 ? meta[i].fb || undefined : undefined);
+      }
+      return;
+    }
     for (let i = 0; i < list.length; i++) {
       const t = list[i], n = refs.current[i];
       if (!n) continue;
+      // Scrubbed back from the end frame (preview): undo the settled layout.
+      for (const m of [n, refsB.current[i]]) {
+        if (!m?.dataset.settled) continue;
+        delete m.dataset.settled;
+        m.style.left = m.style.top = m.style.willChange = m.style.fontSize = '';
+        m.style.color = (m === n ? (t.a || t.b)! : t.b!).color;
+      }
       if (t.a && t.b) {
         const x = lerp(t.a.x, t.b.x, e), y = lerp(t.a.y, t.b.y, e);
         const k = meta[i].k ?? t.b.h / Math.max(0.01, t.a.h);
@@ -766,7 +796,8 @@ export function MorphStage(props: MorphStageProps) {
       const p = Math.min(1, (now - start) / duration);
       const e = ease(p);
       fns.current.forEach((f) => f(e, p));
-      if (p >= 1) { finished = true; doneRef.current(); return; }
+      // Let the exact end frame paint before handing over to the slide, so nothing moves at the switch.
+      if (p >= 1) { raf = requestAnimationFrame(() => { finished = true; doneRef.current(); }); return; }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -788,7 +819,7 @@ export function MorphStage(props: MorphStageProps) {
   return (
     <SidesCtx.Provider value={sides}>
     <FrameCtx.Provider value={ctx}>
-      <div className="slide morph-stage" style={{ position: 'absolute', left: 0, top: 0, width, height, overflow: 'hidden', ...themeVars(theme) }}>
+      <div className="slide morph-stage" style={{ position: 'absolute', left: 0, top: 0, width, height, ...themeVars(theme) }}>
         <BgItem from={from} to={to} theme={theme} />
         {content}
       </div>

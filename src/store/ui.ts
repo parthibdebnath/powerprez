@@ -10,6 +10,8 @@ export interface UIState {
   find: boolean;
   grid: boolean;
   snapGrid: boolean;
+  /** Show objects that sit (partly) off the slide, dimmed, on the canvas around it. */
+  offSlide: boolean;
 }
 
 const saved = (localStorage.getItem('pp.appearance') as UIState['appearance']) || 'system';
@@ -17,6 +19,7 @@ const saved = (localStorage.getItem('pp.appearance') as UIState['appearance']) |
 export const useUI = create<UIState>(() => ({
   share: false, printing: false, shortcuts: false, playing: null, appearance: saved, addSlideMenu: false, find: false,
   grid: localStorage.getItem('pp.grid') === '1', snapGrid: localStorage.getItem('pp.snapGrid') === '1',
+  offSlide: localStorage.getItem('pp.offSlide') !== '0',
 }));
 
 export function setAppearance(a: UIState['appearance']) {
@@ -25,7 +28,7 @@ export function setAppearance(a: UIState['appearance']) {
   applyAppearance(a);
 }
 
-export function setGrid(k: 'grid' | 'snapGrid', v: boolean) {
+export function setGrid(k: 'grid' | 'snapGrid' | 'offSlide', v: boolean) {
   localStorage.setItem('pp.' + k, v ? '1' : '0');
   useUI.setState({ [k]: v } as Partial<UIState>);
 }

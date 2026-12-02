@@ -76,7 +76,7 @@
 .canvas-scroll { flex: 1; overflow: auto; position: relative; outline: none; touch-action: none; }
 .canvas-scroll.drop::after { content: ''; position: absolute; inset: 8px; border: 3px dashed var(--accent); border-radius: 12px; pointer-events: none; }
 .canvas-inner { position: relative; }
-.canvas-slide { position: absolute; box-shadow: var(--slide-shadow); background: #fff; }
+.canvas-slide { position: absolute; box-shadow: var(--slide-shadow); }
 .canvas-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .canvas-stage .el { cursor: default; }
 .overlay { position: absolute; inset: 0; pointer-events: none; }
@@ -424,3 +424,10 @@ a.btn { text-decoration: none; }
 .doc-cloud-badge { position: absolute; left: 6px; bottom: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; display: flex; align-items: center; justify-content: center; }
 .doc-card.cloud-only .doc-thumb { opacity: .88; }
 .home-drop.busy { flex-direction: column; gap: 12px; border-style: solid; pointer-events: auto; font-size: 14px; background: color-mix(in srgb, var(--window) 85%, transparent); }
+
+/* Objects off the slide (View › Show Objects Off the Slide): the canvas doesn't clip them;
+   this frame dims everything outside the slide and marks its edge. */
+.offslide-mask { position: absolute; inset: 0; pointer-events: none; outline: 1px solid rgba(0,0,0,.18);
+  box-shadow: 0 0 0 100000px rgba(120,120,130,.32); }
+:root.theme-dark .offslide-mask { box-shadow: 0 0 0 100000px rgba(0,0,0,.5); outline-color: rgba(255,255,255,.22); }
+@media (prefers-color-scheme: dark) { :root:not(.theme-light) .offslide-mask { box-shadow: 0 0 0 100000px rgba(0,0,0,.5); outline-color: rgba(255,255,255,.22); } }

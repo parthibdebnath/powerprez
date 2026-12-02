@@ -29,6 +29,9 @@ type Op =
 
 export interface DragInfo { text: string; x: number; y: number }
 
+/** Editor-only: let objects extend past the slide edge instead of being cut off. */
+const UNCLIPPED = { overflow: 'visible', contain: 'layout style' } as const;
+
 export function Canvas() {
   const deck = useEditor((s) => s.deck)!;
   const slide = useEditor((s) => s.deck?.slides.find((x) => x.id === s.slideId));
@@ -39,6 +42,7 @@ export function Canvas() {
   const zoom = useEditor((s) => s.zoom);
   const showGrid = useUI((s) => s.grid);
   const snapGrid = useUI((s) => s.snapGrid);
+  const offSlide = useUI((s) => s.offSlide);
   const W = deck.width, H = deck.height;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -63,8 +67,33 @@ export function Canvas() {
   const fitScale = Math.max(0.05, Math.min((view.w - PAD * 2) / W, (view.h - PAD * 2) / H));
   const scale = zoom === 'fit' ? fitScale : zoom;
   useEffect(() => { useEditor.setState({ scale }); }, [scale]);
-  const innerW = Math.max(view.w, W * scale + PAD * 2), innerH = Math.max(view.h, H * scale + PAD * 2);
-  const left = (innerW - W * scale) / 2, top = (innerH - H * scale) / 2;
+  // Room for objects parked off the slide (kept symmetric so the slide stays centred), capped at one slide each way.
+  const offSlideExt = useMemo(() => {
+    if (!offSlide || !slide) return { x: 0, y: 0 };
+    let x = 0, y = 0;
+    for (const e of slide.elements) {
+      const b = aabb({ x: e.x, y: e.y, w: e.w, h: e.h, rot: e.rot || 0 } as Box);
+      x = Math.max(x, -b.x, b.x + b.w - W);
+      y = Math.max(y, -b.y, b.y + b.h - H);
+    }
+    return { x: Math.min(x, W), y: Math.min(y, H) };
+  }, [offSlide, slide, W, H]);
+  const innerW = Math.max(view.w, (W + offSlideExt.x * 2) * scale + PAD * 2), innerH = Math.max(view.h, (H + offSlideExt.y * 2) * scale + PAD * 2);
+  // Whole pixels: a fractional offset left a hairline of the backing showing at the slide's right edge.
+  const left = Math.round((innerW - W * scale) / 2), top = Math.round((innerH - H * scale) / 2);
+
+  // When the room for off-slide objects changes (at the same zoom), scroll by the same amount so the
+  // slide stays put on screen; on first layout this centres the slide in the view.
+  const extPrev = useRef<{ x: number; y: number; scale: number; w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const p = extPrev.current;
+    extPrev.current = { ...offSlideExt, scale, w: view.w, h: view.h };
+    if (!el || (p && (p.scale !== scale || p.w !== view.w || p.h !== view.h))) return;
+    const dx = Math.round(((offSlideExt.x - (p?.x ?? 0)) * scale)), dy = Math.round(((offSlideExt.y - (p?.y ?? 0)) * scale));
+    if (dx) el.scrollLeft += dx;
+    if (dy) el.scrollTop += dy;
+  }, [offSlideExt, scale, view.w, view.h]);
 
   // Ctrl/⌘ + wheel / pinch zoom around the cursor
   useEffect(() => {
@@ -552,7 +581,7 @@ export function Canvas() {
         <div ref={slideRef} className="canvas-slide" style={{ left, top, width: W * scale, height: H * scale }}>
           <div ref={stageRef} className="canvas-stage" style={{ width: W, height: H, transform: `scale(${scale})` }}>
             <EditingTextCtx.Provider value={editingId}>
-            <SlideView slide={slide} theme={deck.theme} width={W} height={H} mode="edit" renderOverride={renderOverride}>
+            <SlideView slide={slide} theme={deck.theme} width={W} height={H} mode="edit" renderOverride={renderOverride} style={offSlide ? UNCLIPPED : undefined}>
               {editingEl && !tableCell && (editingEl.type === 'text' || editingEl.type === 'shape') && (editingEl.type === 'text' ? editingEl.text : editingEl.text) && (
                 <TextEditor key={editingEl.id} el={editingEl} body={editingEl.type === 'text' ? editingEl.text : editingEl.text!} theme={deck.theme} />
               )}
@@ -562,6 +591,8 @@ export function Canvas() {
             </SlideView>
             </EditingTextCtx.Provider>
           </div>
+          {/* Dims whatever lies outside the slide: visible for placing, but clearly not part of the show. */}
+          {offSlide && <div className="offslide-mask" />}
           {cropEl && <CropOverlay el={cropEl} scale={scale} toSlide={toSlide} />}
           {!cropEl && (
             <Overlay

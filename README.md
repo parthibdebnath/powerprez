@@ -29,6 +29,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
 - **Branching.** Click an object to jump to any slide, skipped ones included, optionally **zooming** out of that object.
   - **Go Back** returns along the link, and branch slides can **return** automatically when they're done.
   - Presenter view mirrors all of it to the audience window.
+- **Off-slide objects.** Objects parked partly or fully outside the slide stay visible in the editor, dimmed on the canvas around it, so you can place entrances and motion paths precisely. They're hidden while presenting. Toggle with View › Show Objects Off the Slide.
 - **Presenting.** Full-screen slideshow with:
   - presenter view, showing current and next slide, notes, a timer and a separate audience window
   - laser pointer, black or white screen, and a slide grid
@@ -100,6 +101,10 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 
 | Script | What it checks |
 |---|---|
+| `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
+| `genie.mjs` | Genie build in/out really animates for shapes, text and images |
+| `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |
+| `morph-text-perf.mjs [throttle]` | Frame times of a letter-by-letter Morph on a long paragraph |
 | `cloud-sync.mjs` | Cloud library with two simulated devices: create, autosave, encryption at rest, sign-in elsewhere, media, live updates, offline edits, conflicts, deletions |
 | `interactive.mjs`, `presenter-interactive.mjs` | Hover/click effects, zoom links into skipped slides, Back and return-at-end, new builds, presenter → audience mirroring |
 | `perf.mjs [throttle]` | Live slideshow frame times under CPU throttling with the GPU disabled |

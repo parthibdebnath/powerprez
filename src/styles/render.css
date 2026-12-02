@@ -1,6 +1,10 @@
 /* Slide rendering — must be identical in editor, thumbnails, player and morph. */
 
 .slide {
+  /* clip, not hidden: a hidden box can still be scrolled (e.g. by the caret after pasting a long text
+     into a box that runs off the slide), which shifted everything until the slide re-rendered. */
+  overflow: hidden;
+  overflow: clip;
   contain: layout paint style;
   -webkit-font-smoothing: antialiased;
   font-kerning: normal;
@@ -57,7 +61,7 @@
 .mo-item { will-change: opacity; }
 .mo-layer { will-change: transform, opacity; }
 .mo-geom { will-change: transform; }
-.mo-tok { position: absolute; left: 0; top: 0; white-space: pre; transform-origin: 0 0; will-change: transform; }
+.mo-tok { position: absolute; left: 0; top: 0; white-space: pre; transform-origin: 0 0; }
 .markers-only .tb, .markers-only .tb * { color: transparent !important; -webkit-text-fill-color: transparent; text-shadow: none !important; text-decoration-color: transparent !important; }
 .markers-only .tb li::marker { color: var(--marker-color); -webkit-text-fill-color: var(--marker-color); }
 

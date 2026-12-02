@@ -220,6 +220,7 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
           'sep',
           { label: 'Show Grid', checked: useUI.getState().grid, shortcut: "Mod+'", action: () => setGrid('grid', !useUI.getState().grid) },
           { label: 'Snap to Grid', checked: useUI.getState().snapGrid, action: () => setGrid('snapGrid', !useUI.getState().snapGrid) },
+          { label: 'Show Objects Off the Slide', checked: useUI.getState().offSlide, action: () => setGrid('offSlide', !useUI.getState().offSlide) },
           'sep',
           { label: 'Zoom In', shortcut: 'Mod+=', action: () => A.zoomBy(1.25) },
           { label: 'Zoom Out', shortcut: 'Mod+-', action: () => A.zoomBy(0.8) },
