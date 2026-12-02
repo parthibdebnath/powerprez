@@ -17,10 +17,11 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - Align and distribute, smart guides, grid, lock and hide, an objects list, format painter and Find & Replace.
   - Undo and redo, and copy/paste between decks and slides.
 - **Slides.** 10 layouts, 12 themes with editable theme colours and fonts, backgrounds (colour, gradient or image), skipped slides and speaker notes.
-- **Motion.** 22 transitions plus Morph. Builds cover 33 entrance, 25 exit and 23 emphasis effects, plus motion paths.
+- **Motion.** 22 transitions plus Morph. Builds cover 35 entrance, 27 exit and 25 emphasis effects, plus motion paths that can glide, walk or swim.
   - Builds can run on click, with the previous build or after it, with delay, duration, repeat or loop, and easing.
   - Kinetic type: letters or words rise, drop, focus, assemble, fall or scatter.
   - VFX-style looks: glitch, neon flicker, 3D flips and unfolds, light speed and elastic.
+  - Creature motion: walk in/out (stepping, rocking, hopping) and swim in/out (waves), also in place and along motion paths.
 - **Interactivity.** Objects react while you present. See [docs/INTERACTIVITY.md](docs/INTERACTIVITY.md).
   - **Hover effects** (lift, grow, move, tilt, 3D turn, glow, spotlight, reveal…) play forward on hover and reverse when the pointer leaves.
   - **Click effects** toggle a state or play a one-shot. Neither kind advances the slide.
@@ -29,6 +30,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
 - **Branching.** Click an object to jump to any slide, skipped ones included, optionally **zooming** out of that object.
   - **Go Back** returns along the link, and branch slides can **return** automatically when they're done.
   - Presenter view mirrors all of it to the audience window.
+- **Liquid glass.** Turn any shape into a glass lens that magnifies and bends what's behind it, with magnify, refraction, frost, tint, rim light and depth sliders, plus Magnifier, Clear, Frosted and Bubble presets. Insert › Liquid Glass Magnifier adds one ready to use. See [docs/LIQUID-GLASS.md](docs/LIQUID-GLASS.md).
 - **Off-slide objects.** Objects parked partly or fully outside the slide stay visible in the editor, dimmed on the canvas around it, so you can place entrances and motion paths precisely. They're hidden while presenting. Toggle with View › Show Objects Off the Slide.
 - **Presenting.** Full-screen slideshow with:
   - presenter view, showing current and next slide, notes, a timer and a separate audience window
@@ -102,6 +104,8 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | Script | What it checks |
 |---|---|
 | `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
+| `glass.mjs [outdir] [throttle]` | Liquid glass lens: shows what's beneath, selection, presets, frame times dragging it and presenting it |
+| `gaits.mjs [outdir] [throttle]` | Walk / swim builds, in place and on a motion path: filmstrips and frame times |
 | `genie-builds.mjs` | Genie build in/out really animates for shapes, text and images |
 | `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |
 | `morph-text-perf.mjs [throttle]` | Frame times of a letter-by-letter Morph on a long paragraph |

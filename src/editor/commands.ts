@@ -1,4 +1,5 @@
 import type { Draft } from 'immer';
+import { GLASS_PRESETS } from '../render/Glass';
 import type {
   SlideElement, Slide, Deck, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
   Interaction, InteractTrigger,
@@ -75,6 +76,17 @@ export function insertShape(kind: ShapeKind) {
   const w = kind.startsWith('arrow') || kind === 'chevron' || kind === 'homePlate' ? 420 : 320;
   const h = kind.startsWith('arrow') && kind !== 'arrowUp' && kind !== 'arrowDown' ? 220 : 320;
   const el = makeShape(kind, { w: kind === 'arrowUp' || kind === 'arrowDown' ? 220 : w, h: kind === 'arrowUp' || kind === 'arrowDown' ? 420 : h });
+  insertElements([cascade(centered(el))]);
+}
+
+/** A round liquid-glass magnifier on top of everything, ready to drag over what it should enlarge. */
+export function insertGlassLens() {
+  const el = makeShape('ellipse', {
+    name: 'Magnifier', w: 360, h: 360, fill: { type: 'none' }, stroke: null,
+    glass: { ...GLASS_PRESETS[0].glass },
+    shadow: { x: 0, y: 14, blur: 36, color: 'rgba(0,0,0,0.35)' },
+  });
+  el.text = null;
   insertElements([cascade(centered(el))]);
 }
 

@@ -80,12 +80,15 @@ export function beginGesture() {
   const s = get();
   if (!s.deck || gesture) return;
   gesture = { deck: s.deck, slideId: s.slideId, selection: s.selection, time: Date.now() };
+  // Lets costly effects (liquid glass refraction / frost) pause while something is dragged or resized.
+  document.documentElement.classList.add('pp-gesture');
 }
 
 export function endGesture() {
   if (!gesture) return;
   const g = gesture;
   gesture = null;
+  document.documentElement.classList.remove('pp-gesture');
   const s = get();
   if (s.deck && s.deck !== g.deck) {
     set({ past: [...s.past, g].slice(-HISTORY_LIMIT), future: [], saveState: 'unsaved' });

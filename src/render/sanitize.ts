@@ -105,6 +105,18 @@ function cleanInteractions(v: unknown): unknown[] {
   });
 }
 
+/** Liquid glass settings become CSS/SVG filter values: numbers in range and a plain colour only. */
+function cleanGlass(v: unknown): unknown {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  const n = (k: string, lo: number, hi: number, d: number) => finite(r[k], lo, hi) ?? d;
+  return {
+    magnify: n('magnify', 1, 4, 1.6), refraction: n('refraction', 0, 1, 0.35), frost: n('frost', 0, 24, 0),
+    tint: typeof r.tint === 'string' && SAFE_COLOR.test(r.tint.trim()) ? r.tint.trim() : '#ffffff',
+    tintAmount: n('tintAmount', 0, 1, 0.06), rim: n('rim', 0, 1, 0.6), depth: n('depth', 0, 1, 0.3),
+  };
+}
+
 /** Sanitize every rich-text field in an untrusted deck in place. */
 export function sanitizeDeck<T>(deck: T): T {
   const visit = (o: unknown) => {
@@ -115,6 +127,9 @@ export function sanitizeDeck<T>(deck: T): T {
       const v = rec[k];
       if (k === 'html' && typeof v === 'string') rec[k] = sanitizeHtml(v);
       else if (k === 'interactions') rec[k] = cleanInteractions(v);
+      else if (k === 'glass') rec[k] = cleanGlass(v);
+      else if (k === 'gait') rec[k] = v === 'walk' || v === 'swim' ? v : undefined;
+      else if (k === 'gaitSize' || k === 'gaitCount') rec[k] = finite(v, 0, 2000);
       else if ((k === 'url' || k === 'href') && typeof v === 'string' && /^\s*javascript:/i.test(v)) rec[k] = '';
       else visit(v);
     }

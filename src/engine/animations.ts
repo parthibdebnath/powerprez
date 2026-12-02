@@ -22,6 +22,7 @@ export const ENTRANCE_EFFECTS: { id: string; label: string; dir?: boolean }[] = 
   { id: 'diamond', label: 'Diamond' }, { id: 'stretch', label: 'Stretch', dir: true },
   { id: 'lettersRise', label: 'Letters Rise' }, { id: 'lettersDrop', label: 'Letters Drop' }, { id: 'lettersBlur', label: 'Letters Focus' },
   { id: 'lettersAssemble', label: 'Letters Assemble' }, { id: 'wordsRise', label: 'Words Rise' },
+  { id: 'walkIn', label: 'Walk In', dir: true }, { id: 'swimIn', label: 'Swim In', dir: true },
 ];
 /** Effects that animate each letter (or word) of an object's text separately. */
 export const LETTER_EFFECTS = new Set(['lettersRise', 'lettersDrop', 'lettersBlur', 'lettersAssemble', 'wordsRise', 'lettersOut', 'wordsOut']);
@@ -35,6 +36,7 @@ export const EXIT_EFFECTS: { id: string; label: string; dir?: boolean }[] = [
   { id: 'lightSpeedOut', label: 'Light Speed', dir: true }, { id: 'rollOut', label: 'Roll Out', dir: true }, { id: 'backOut', label: 'Swoop Out', dir: true },
   { id: 'flickerOut', label: 'Neon Flicker' }, { id: 'hinge', label: 'Hinge & Fall' }, { id: 'collapse', label: 'Collapse' },
   { id: 'lettersOut', label: 'Letters Fall' }, { id: 'wordsOut', label: 'Words Scatter' },
+  { id: 'walkOut', label: 'Walk Out', dir: true }, { id: 'swimOut', label: 'Swim Out', dir: true },
 ];
 export const EMPHASIS_EFFECTS: { id: string; label: string; amount?: { label: string; def: number; min: number; max: number; step: number } }[] = [
   { id: 'pulse', label: 'Pulse' }, { id: 'spin', label: 'Spin', amount: { label: 'Degrees', def: 360, min: -1440, max: 1440, step: 15 } },
@@ -46,7 +48,15 @@ export const EMPHASIS_EFFECTS: { id: string; label: string; amount?: { label: st
   { id: 'wobble', label: 'Wobble' }, { id: 'swing', label: 'Swing' }, { id: 'headShake', label: 'Head Shake' },
   { id: 'glow', label: 'Glow' }, { id: 'glitch', label: 'Glitch' }, { id: 'float', label: 'Float', amount: { label: 'Height', def: 18, min: 2, max: 400, step: 2 } },
   { id: 'breathe', label: 'Breathe' }, { id: 'flip3d', label: 'Flip (3D)' }, { id: 'blink', label: 'Blink' }, { id: 'hueShift', label: 'Color Cycle' },
+  { id: 'waddle', label: 'Waddle (Walk in Place)' }, { id: 'swimInPlace', label: 'Swim in Place' },
 ];
+
+/** Effects that travel with a walking or swimming gait (step / wave settings apply). */
+export const GAIT_EFFECTS: Record<string, 'walk' | 'swim'> = {
+  walkIn: 'walk', walkOut: 'walk', waddle: 'walk', swimIn: 'swim', swimOut: 'swim', swimInPlace: 'swim',
+};
+export const gaitOf = (a: Pick<Animation, 'kind' | 'effect' | 'gait'>): 'walk' | 'swim' | null =>
+  a.kind === 'motion' ? a.gait ?? null : GAIT_EFFECTS[a.effect] ?? null;
 
 /** Element's own rotation/flip (it lives in `transform`, so 3D effects must repeat it). */
 export function ownTransform(el: Pick<SlideElement, 'rot' | 'flipH' | 'flipV'>): string {
@@ -107,6 +117,88 @@ const wipeFrom = (dir: Direction): string =>
   dir === 'left' ? 'inset(0 100% 0 0)' : dir === 'right' ? 'inset(0 0 0 100%)' : dir === 'up' ? 'inset(0 0 100% 0)' : 'inset(100% 0 0 0)';
 const splitFrom = (dir: Direction): string => (dir === 'left' || dir === 'right' ? 'inset(0 50% 0 50%)' : 'inset(50% 0 50% 0)');
 
+// ---------------- Walk / swim gaits ----------------
+
+type Pt = { x: number; y: number };
+/** Arc-length sampler for a polyline. */
+function polyline(pts: Pt[]) {
+  const seg: number[] = [];
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); seg.push(d); len += d; }
+  const at = (s: number): Pt & { dx: number; dy: number } => {
+    if (len < 1e-6) return { ...pts[0], dx: 1, dy: 0 };
+    let d = Math.max(0, Math.min(1, s)) * len;
+    for (let i = 0; i < seg.length; i++) {
+      if (d <= seg[i] || i === seg.length - 1) {
+        const t = seg[i] ? Math.min(1, d / seg[i]) : 0, a = pts[i], b = pts[i + 1];
+        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, dx: (b.x - a.x) / (seg[i] || 1), dy: (b.y - a.y) / (seg[i] || 1) };
+      }
+      d -= seg[i];
+    }
+    return { ...pts[pts.length - 1], dx: 1, dy: 0 };
+  };
+  return { len, at };
+}
+
+/**
+ * Keyframes for travelling along `pts` (relative to home) with a gait.
+ * walk: steps that surge forward, each rocking onto the opposite bottom corner with a little hop;
+ *       in place it sways side to side instead (a waddle).
+ * swim: a travelling wave across the path, the body tilting with the wave's slope and flexing.
+ * `ends`: where the motion is at rest ('both' for paths and in-place, 'end' for entrances, 'start' for exits).
+ */
+export function gaitFrames(gait: 'walk' | 'swim', pts: Pt[], el: Pick<SlideElement, 'w' | 'h'>, o: { size?: number; count?: number },
+  f: { T: (x: number, y: number) => string; R: (r: number) => string; SS: (x: number, y: number) => string; op?: number }, ends: 'both' | 'end' | 'start'): Keyframe[] {
+  const P = polyline(pts);
+  const inPlace = P.len < 1;
+  const out: Keyframe[] = [];
+  const opa = f.op != null ? { opacity: f.op } : {};
+  if (gait === 'walk') {
+    const n = o.count && o.count > 0 ? Math.round(o.count) : inPlace ? 4 : Math.max(2, Math.round(P.len / Math.max(90, el.w * 0.55)));
+    const hop = o.size && o.size > 0 ? o.size : Math.max(4, Math.min(40, el.h * 0.06));
+    const tilt = Math.max(3, Math.min(9, 6 * (hop / Math.max(4, el.h * 0.06))));
+    const sway = inPlace ? Math.max(6, el.w * 0.05) : 0;
+    const per = 10, N = Math.min(400, n * per);
+    for (let k = 0; k <= N; k++) {
+      const u = k / N;
+      const i = Math.min(n - 1, Math.floor(u * n)), fr = u * n - i;
+      const s = (i + fr - Math.sin(2 * Math.PI * fr) / (2 * Math.PI)) / n; // surge mid-step, plant at the end
+      const p = P.at(s);
+      const side = i % 2 ? -1 : 1, lift = Math.sin(Math.PI * fr);
+      const th = side * tilt * lift, r = (th * Math.PI) / 180;
+      // rock about the bottom corner on the leading side: t = B - R·B
+      const bx = side * el.w / 2, by = el.h / 2;
+      const tx = bx - (bx * Math.cos(r) - by * Math.sin(r)), ty = by - (bx * Math.sin(r) + by * Math.cos(r));
+      const x = p.x + tx + (inPlace ? side * sway * lift : 0), y = p.y + ty - hop * lift;
+      out.push({ offset: u, translate: f.T(x, y), rotate: f.R(k === 0 || k === N ? 0 : th), easing: 'linear', ...opa });
+    }
+    return out;
+  }
+  // swim
+  const waves = o.count && o.count > 0 ? o.count : inPlace ? 2 : Math.max(1.5, P.len / Math.max(220, el.w * 1.4));
+  const nW = inPlace ? Math.max(1, Math.round(waves)) : waves;
+  const A = o.size && o.size > 0 ? o.size : Math.max(8, Math.min(90, el.h * 0.22));
+  const along = inPlace ? el.w * 2 : P.len;
+  const N = Math.min(400, Math.ceil(nW * 18));
+  const taper = 0.15;
+  for (let k = 0; k <= N; k++) {
+    const u = k / N;
+    const p = P.at(u);
+    const env = inPlace ? 1 : Math.max(0, Math.min(1, ends === 'end' ? (1 - u) / taper : ends === 'start' ? u / taper : Math.min(u, 1 - u) / taper));
+    const ph = 2 * Math.PI * nW * u;
+    const off = A * Math.sin(ph) * env;
+    const nx = -p.dy, ny = p.dx; // normal to the travel direction (in place: vertical waves)
+    const slope = (A * 2 * Math.PI * nW * Math.cos(ph) * env) / Math.max(1, along);
+    // nose follows the wave: travelling, the wave offset is along the path normal; in place it's upward
+    const th = Math.max(-25, Math.min(25, (Math.atan(slope) * 180) / Math.PI * 0.8)) * (inPlace ? -1 : 1);
+    const flex = 0.045 * Math.sin(2 * ph) * (inPlace ? 1 : Math.max(env, 0.3));
+    const x = inPlace ? 0 : p.x + nx * off, y = inPlace ? -off : p.y + ny * off;
+    const rest = k === 0 ? ends !== 'end' : k === N ? ends !== 'start' : false;
+    out.push({ offset: u, translate: f.T(x, y), rotate: f.R(rest ? 0 : th), scale: f.SS(rest ? 1 : 1 + flex, rest ? 1 : 1 - flex), easing: 'linear', ...opa });
+  }
+  return out;
+}
+
 export interface EffectSpec { keyframes: Keyframe[]; easing: string; persist?: Partial<Persist> }
 
 export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: number, base: Persist, accent = '#4da3ff'): EffectSpec {
@@ -126,6 +218,7 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
   if (a.kind === 'entrance') {
     switch (a.effect) {
       case 'appear': return k([{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.999 }, { opacity: op }], 'linear');
+      case 'walkIn': case 'swimIn': { const [x, y] = offscreen(dir, el, W, H); return k(gaitFrames(GAIT_EFFECTS[a.effect], [{ x, y }, { x: 0, y: 0 }], el, { size: a.gaitSize, count: a.gaitCount }, { T, R, SS, op }, 'end'), 'linear'); }
       case 'fade': return k([{ opacity: 0 }, { opacity: op }], 'ease-in-out');
       case 'flyIn': { const [x, y] = offscreen(dir, el, W, H); return k([{ translate: T(x, y), opacity: op }, { translate: T(0, 0), opacity: op }], 'cubic-bezier(0.16, 1, 0.3, 1)'); }
       case 'floatIn': { const [x, y] = near(dir, 80); return k([{ translate: T(x, y), opacity: 0 }, { translate: T(0, 0), opacity: op }], 'cubic-bezier(0.2, 0.8, 0.2, 1)'); }
@@ -161,6 +254,7 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
       case 'disappear': return k([{ opacity: op }, { opacity: op, offset: 0.999 }, { opacity: 0 }], 'linear');
       case 'fadeOut': return k([{ opacity: op }, { opacity: 0 }], 'ease-in-out');
       case 'flyOut': { const [x, y] = offscreen(dir, el, W, H); return k([{ translate: T(0, 0) }, { translate: T(x, y) }], 'cubic-bezier(0.7, 0, 0.84, 0)'); }
+      case 'walkOut': case 'swimOut': { const [x, y] = offscreen(dir, el, W, H); return k(gaitFrames(GAIT_EFFECTS[a.effect], [{ x: 0, y: 0 }, { x, y }], el, { size: a.gaitSize, count: a.gaitCount }, { T, R, SS, op }, 'start'), 'linear'); }
       case 'floatOut': { const [x, y] = near(dir, 80); return k([{ translate: T(0, 0), opacity: op }, { translate: T(x, y), opacity: 0 }], 'cubic-bezier(0.6, 0, 0.8, 0.2)'); }
       case 'sink': return k([{ translate: T(0, 0), opacity: op }, { translate: T(0, 140), opacity: 0 }], 'ease-in');
       case 'zoomOut': return k([{ scale: S(1), opacity: op }, { scale: S(0.3), opacity: 0 }], 'ease-in');
@@ -187,11 +281,14 @@ export function effectKeyframes(a: Animation, el: SlideElement, W: number, H: nu
   if (a.kind === 'motion' && a.path && a.path.length) {
     const pts = [{ x: 0, y: 0 }, ...a.path];
     const last = pts[pts.length - 1];
-    return k(pts.map((p) => ({ translate: T(p.x, p.y) })), 'ease-in-out', { tx: base.tx + last.x, ty: base.ty + last.y });
+    const persist = { tx: base.tx + last.x, ty: base.ty + last.y };
+    if (a.gait) return k(gaitFrames(a.gait, pts, el, { size: a.gaitSize, count: a.gaitCount }, { T, R, SS }, 'both'), 'linear', persist);
+    return k(pts.map((p) => ({ translate: T(p.x, p.y) })), 'ease-in-out', persist);
   }
   // emphasis
   switch (a.effect) {
     case 'pulse': return k([{ scale: S(1) }, { scale: S(1.1) }, { scale: S(1) }], 'ease-in-out');
+    case 'waddle': case 'swimInPlace': return k(gaitFrames(GAIT_EFFECTS[a.effect], [{ x: 0, y: 0 }], el, { size: a.gaitSize, count: a.gaitCount }, { T, R, SS }, 'both'), 'linear');
     case 'spin': { const d = amt ?? 360; return k([{ rotate: R(0) }, { rotate: R(d) }], 'ease-in-out', { rotate: base.rotate + d }); }
     case 'growShrink': { const s = amt ?? 1.5; return k([{ scale: S(1) }, { scale: S(s) }], 'ease-in-out', { scale: base.scale * s }); }
     case 'teeter': return k([0, 6, -6, 5, -4, 2, 0].map((r) => ({ rotate: R(r) })), 'ease-in-out');

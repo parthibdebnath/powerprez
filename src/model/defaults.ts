@@ -108,10 +108,13 @@ export function makeMedia(kind: MediaElement['kind'], p: Partial<MediaElement> =
   } as MediaElement;
 }
 
+const GAIT_IDS = new Set(['walkIn', 'walkOut', 'swimIn', 'swimOut', 'waddle', 'swimInPlace']);
+
 export function makeAnimation(elementId: string, kind: Animation['kind'], effect: string, p: Partial<Animation> = {}): Animation {
+  const gait = GAIT_IDS.has(effect);
   return {
     id: uid(), elementId, kind, effect, trigger: 'click', delay: 0,
-    duration: kind === 'emphasis' ? 1000 : 600, direction: 'up', ...p,
+    duration: gait ? (kind === 'emphasis' ? 2000 : 2400) : kind === 'emphasis' ? 1000 : 600, direction: gait ? 'left' : 'up', ...p,
   };
 }
 

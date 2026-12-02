@@ -1,4 +1,6 @@
-import type { SlideElement, Fill, Theme, ShapeKind, ArrowHead } from '../model/types';
+import type { SlideElement, Fill, Theme, ShapeKind, ArrowHead, Glass } from '../model/types';
+import { GLASS_DEFAULT, GLASS_PRESETS } from '../render/Glass';
+import { Switch } from '../ui/controls';
 import { updateElements, updateSlide, currentSlide, useEditor } from '../store/editor';
 import { Section, Row, PopUp, NumberField, Slider, Checkbox, Segmented } from '../ui/controls';
 import { ColorWell } from '../ui/ColorPicker';
@@ -50,7 +52,8 @@ export function StylePanel({ els }: { els: SlideElement[] }) {
   return (
     <>
       {e.type === 'shape' && <Section title="Shape Styles" collapsible={false}><Presets els={els} theme={theme} /></Section>}
-      {fillable.length > 0 && (e.type === 'shape' || e.type === 'text') && (
+      {e.type === 'shape' && <GlassSection els={els} theme={theme} />}
+      {fillable.length > 0 && (e.type === 'shape' || e.type === 'text') && !(e.type === 'shape' && e.glass) && (
         <Section title="Fill">
           <FillEditor value={e.fill} theme={theme} onChange={(f, key) => updateElements(ids(fillable), (x) => { if (x.type === 'shape' || x.type === 'text') x.fill = f; }, { key })} />
         </Section>
@@ -80,6 +83,57 @@ export function StylePanel({ els }: { els: SlideElement[] }) {
         <OpacityRow value={e.opacity} onChange={(v, key) => set((x) => { x.opacity = v; }, key)} />
       </Section>
     </>
+  );
+}
+
+/** Liquid glass: turns shapes into lenses over the slide (src/render/Glass.tsx). */
+function GlassSection({ els, theme }: { els: SlideElement[]; theme: Theme }) {
+  const shapes = els.filter((x) => x.type === 'shape');
+  const g = shapes[0]?.type === 'shape' ? shapes[0].glass : null;
+  const setG = (fn: (g: Glass) => void, key?: string) => updateElements(ids(shapes), (x) => { if (x.type === 'shape') { x.glass ||= { ...GLASS_DEFAULT }; fn(x.glass); } }, { key });
+  const pct = (label: string, k: 'refraction' | 'tintAmount' | 'rim' | 'depth') => (
+    <Row label={label}>
+      <Slider value={g![k]} min={0} max={1} step={0.01} onChange={(v) => setG((x) => { x[k] = v; }, 'gl' + k)} />
+      <NumberField value={Math.round(g![k] * 100)} min={0} max={100} unit="%" width={62} onChange={(v) => setG((x) => { x[k] = v / 100; }, 'gl' + k)} />
+    </Row>
+  );
+  return (
+    <Section title="Liquid Glass">
+      <Row label="Glass">
+        <Switch checked={!!g} onChange={(on) => updateElements(ids(shapes), (x) => {
+          if (x.type !== 'shape') return;
+          x.glass = on ? { ...GLASS_PRESETS[0].glass } : null;
+          if (on && !x.shadow) x.shadow = { x: 0, y: 14, blur: 36, color: 'rgba(0,0,0,0.35)' };
+        })} />
+        <span className="label-2 small">Lens over what’s behind it</span>
+      </Row>
+      {g && (
+        <>
+          <div className="glass-presets">
+            {GLASS_PRESETS.map((p) => (
+              <button key={p.id} className="btn" onClick={() => updateElements(ids(shapes), (x) => { if (x.type === 'shape') x.glass = { ...p.glass }; })}>{p.label}</button>
+            ))}
+          </div>
+          <Row label="Magnify">
+            <Slider value={g.magnify} min={1} max={4} step={0.05} onChange={(v) => setG((x) => { x.magnify = v; }, 'glm')} />
+            <NumberField value={g.magnify} min={1} max={4} step={0.1} precision={2} unit="×" width={62} onChange={(v) => setG((x) => { x.magnify = v; }, 'glm')} />
+          </Row>
+          {pct('Refraction', 'refraction')}
+          <Row label="Frost">
+            <Slider value={g.frost} min={0} max={24} step={0.5} onChange={(v) => setG((x) => { x.frost = v; }, 'glf')} />
+            <NumberField value={g.frost} min={0} max={24} step={0.5} precision={1} unit="px" width={62} onChange={(v) => setG((x) => { x.frost = v; }, 'glf')} />
+          </Row>
+          <Row label="Tint">
+            <ColorWell value={g.tint} theme={theme} onChange={(c) => setG((x) => { x.tint = c; }, 'glt')} size="small" />
+            <Slider value={g.tintAmount} min={0} max={1} step={0.01} onChange={(v) => setG((x) => { x.tintAmount = v; }, 'gltintAmount')} />
+            <NumberField value={Math.round(g.tintAmount * 100)} min={0} max={100} unit="%" width={62} onChange={(v) => setG((x) => { x.tintAmount = v / 100; }, 'gltintAmount')} />
+          </Row>
+          {pct('Rim Light', 'rim')}
+          {pct('Depth', 'depth')}
+          <div className="insp-cap" style={{ textAlign: 'left' }}>Shows the objects <b>behind</b> it, so keep the lens in front (Arrange › Bring to Front). Drag it over a chart, photo or text to enlarge that spot. Tip: animate it with <b>Move</b> to sweep across a picture.</div>
+        </>
+      )}
+    </Section>
   );
 }
 

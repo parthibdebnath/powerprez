@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { isAnimated, stillUrl } from './animatedImages';
 import type {
-  SlideElement, Theme, ShapeElement, TextElement, ImageElement, LineElement, TableElement, MediaElement, GroupElement, Fill, ArrowHead,
+  Slide, SlideElement, Theme, ShapeElement, TextElement, ImageElement, LineElement, TableElement, MediaElement, GroupElement, Fill, ArrowHead,
 } from '../model/types';
 import { shapePath, EVENODD, textInset } from '../model/shapes';
 import { resolveColor, resolveFont } from '../model/util';
@@ -9,6 +9,7 @@ import { fillCss, linearEndpoints, dashArray, shadowFilter, shadowBox, shadowTex
 import { TextView } from './TextView';
 import { ChartView } from './ChartView';
 import { useAssetUrl } from './useAsset';
+import { GlassView } from './Glass';
 
 export type RenderMode = 'edit' | 'thumb' | 'present';
 
@@ -25,6 +26,10 @@ export function usePlaybackUrl(assetId: string | null | undefined): string | nul
   const gifs = useContext(GifCtx);
   return (assetId && gifs?.get(assetId)) || url;
 }
+/** The slide being rendered (liquid glass shows what lies beneath it). */
+export const SlideCtx = createContext<{ slide: Slide; width: number; height: number; mode: RenderMode } | null>(null);
+/** Inside a glass lens's copy of the slide: no ids (hit-testing and builds must find the real objects) and no nested lenses. */
+export const MirrorCtx = createContext(false);
 /** Element whose text is being edited in an overlay (its own text is hidden). */
 export const EditingTextCtx = createContext<string | null>(null);
 
@@ -85,6 +90,12 @@ const ShapeView = memo(function ShapeView({ el, theme, hideText }: { el: ShapeEl
   const uid = useId().replace(/:/g, '');
   const d = shapePath(el.shape, el.w, el.h, el.adj);
   const s = el.stroke;
+  if (el.glass) return (
+    <>
+      <GlassView el={el} d={d} theme={theme} evenodd={EVENODD.has(el.shape)} />
+      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} /></FlipFix>}
+    </>
+  );
   return (
     <>
       <svg className="shape-svg" width={el.w} height={el.h} viewBox={`0 0 ${el.w} ${el.h}`} style={{ position: 'absolute', inset: 0, overflow: 'visible', filter: shadowFilter(el.shadow, theme) }}>
@@ -349,10 +360,11 @@ export function ElementContent({ el, theme, mode, hideText: hideProp }: ElementV
 export const ElementView = memo(function ElementView(p: ElementViewProps & { hidden?: boolean; style?: CSSProperties }) {
   const { el } = p;
   const hiddenSet = useContext(HiddenCtx);
+  const mirror = useContext(MirrorCtx);
   if (el.hidden && p.mode !== 'edit') return null;
   const hidden = p.hidden || !!hiddenSet?.has(el.id);
   return (
-    <div className="el" data-el={el.id} data-act={p.mode === 'present' && (el.link || el.interactions?.some((i) => i.trigger === 'click')) ? '' : undefined}
+    <div className="el" data-el={mirror ? undefined : el.id} data-act={!mirror && p.mode === 'present' && (el.link || el.interactions?.some((i) => i.trigger === 'click')) ? '' : undefined}
       style={{ ...elementBoxStyle(el), ...(hidden ? { visibility: 'hidden' } : null), ...p.style }}>
       <ElementContent {...p} />
     </div>

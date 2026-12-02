@@ -431,3 +431,4 @@ a.btn { text-decoration: none; }
   box-shadow: 0 0 0 100000px rgba(120,120,130,.32); }
 :root.theme-dark .offslide-mask { box-shadow: 0 0 0 100000px rgba(0,0,0,.5); outline-color: rgba(255,255,255,.22); }
 @media (prefers-color-scheme: dark) { :root:not(.theme-light) .offslide-mask { box-shadow: 0 0 0 100000px rgba(0,0,0,.5); outline-color: rgba(255,255,255,.22); } }
+.glass-presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 4px; }

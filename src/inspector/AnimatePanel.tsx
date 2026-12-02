@@ -6,6 +6,7 @@ import { findDeep } from '../model/groupGeom';
 import { Section, Row, PopUp, NumberField, Segmented, Slider, Switch } from '../ui/controls';
 import { isTyping, typingOpts, typingDuration } from '../engine/typing';
 import { isGenie } from '../engine/genie';
+import { GAIT_EFFECTS, gaitOf } from '../engine/animations';
 import { TRANSITIONS } from '../engine/transitions';
 import { ENTRANCE_EFFECTS, EXIT_EFFECTS, EMPHASIS_EFFECTS, effectLabel } from '../engine/animations';
 import * as C from '../editor/commands';
@@ -174,7 +175,11 @@ function AnimEditor({ a }: { a: Animation }) {
       <div className="anim-head">
         {a.kind === 'motion'
           ? <span className="anim-title">Motion Path</span>
-          : <PopUp<string> value={a.effect} onChange={(e) => set({ effect: e })} options={list.map((e) => ({ value: e.id, label: e.label }))} />}
+          : <PopUp<string> value={a.effect} onChange={(e) => set({
+            effect: e,
+            // walking / swimming read best sideways and slower
+            ...(GAIT_EFFECTS[e] && !GAIT_EFFECTS[a.effect] ? { direction: a.direction === 'up' || a.direction === 'down' ? 'left' : a.direction, duration: Math.max(a.duration, a.kind === 'emphasis' ? 2000 : 2400) } : {}),
+          })} options={list.map((e) => ({ value: e.id, label: e.label }))} />}
         <button className="btn icon plain" title="Preview" onClick={previewTransition}><Play size={13} /></button>
         <button className="btn icon plain" title="Remove" onClick={() => C.removeAnimation(a.id)}><Trash2 size={13} /></button>
       </div>
@@ -215,6 +220,13 @@ function AnimEditor({ a }: { a: Animation }) {
           <Switch checked={!!a.loop} onChange={(v) => set({ loop: v || undefined })} /><span className="label-2 small">Loop until next slide</span>
         </Row>
       )}
+      {a.kind === 'motion' && (
+        <Row label="Style">
+          <PopUp<string> value={a.gait || 'glide'} onChange={(g) => set({ gait: g === 'glide' ? undefined : (g as 'walk' | 'swim'), ...(g !== 'glide' && !a.gait ? { duration: Math.max(a.duration, 2400) } : {}) })}
+            options={[{ value: 'glide', label: 'Glide' }, { value: 'walk', label: 'Walk (steps & rocks)' }, { value: 'swim', label: 'Swim (waves)' }]} />
+        </Row>
+      )}
+      {gaitOf(a) && <GaitOptions a={a} />}
       {a.kind === 'motion' && a.path && (
         <Row label="Move by">
           <NumberField value={a.path[a.path.length - 1].x} min={-4000} max={4000} width={78} scrub="X" onChange={(v) => set({ path: [{ x: v, y: a.path![a.path!.length - 1].y }] }, 'mp' + a.id)} />
@@ -226,6 +238,25 @@ function AnimEditor({ a }: { a: Animation }) {
           options={[{ value: 'default', label: 'Default' }, { value: 'smooth', label: 'Ease In & Out' }, { value: 'easeOut', label: 'Ease Out' }, { value: 'easeIn', label: 'Ease In' }, { value: 'linear', label: 'Linear' }, { value: 'spring', label: 'Spring' }, { value: 'bounce', label: 'Bounce' }]} />
       </Row>}
     </div>
+  );
+}
+
+/** Walk / swim: step or wave height and count (0 = automatic from the object's size and the distance). */
+function GaitOptions({ a }: { a: Animation }) {
+  const set = (p: Partial<Animation>, key?: string) => C.updateAnimation(a.id, p, key);
+  const walk = gaitOf(a) === 'walk';
+  return (
+    <>
+      <Row label={walk ? 'Step Height' : 'Wave Height'}>
+        <Slider value={a.gaitSize ?? 0} min={0} max={walk ? 80 : 240} step={1} onChange={(v) => set({ gaitSize: v || undefined }, 'gs' + a.id)} />
+        <NumberField value={a.gaitSize ?? 0} min={0} max={2000} step={1} precision={0} unit="px" width={66} onChange={(v) => set({ gaitSize: v || undefined }, 'gs' + a.id)} />
+      </Row>
+      <Row label={walk ? 'Steps' : 'Waves'}>
+        <Slider value={a.gaitCount ?? 0} min={0} max={walk ? 30 : 12} step={walk ? 1 : 0.5} onChange={(v) => set({ gaitCount: v || undefined }, 'gc' + a.id)} />
+        <NumberField value={a.gaitCount ?? 0} min={0} max={200} step={walk ? 1 : 0.5} precision={walk ? 0 : 1} width={66} onChange={(v) => set({ gaitCount: v || undefined }, 'gc' + a.id)} />
+      </Row>
+      <div className="insp-cap" style={{ textAlign: 'left' }}>0 = automatic, from the object’s size and how far it travels. {walk ? 'Each step rocks onto the leading corner with a small hop.' : 'The body tilts with the wave and flexes as it swims.'}</div>
+    </>
   );
 }
 

@@ -73,13 +73,20 @@ In presenter view, hovering and clicking objects in the current-slide preview is
 
 Effects added in this release are in **bold**.
 
-**Build In (33):** Appear, Fade In, Fly In, Float In, Rise Up, Zoom, Grow & Turn, Wipe, Split, Circle, Pop, Bounce, Drop, Spin In, Blur, Typing, Genie, **Flip In (3D)**, **Unfold (3D)**, **Focus In**, **Glitch**, **Light Speed**, **Roll In**, **Swoop In**, **Elastic**, **Neon Flicker**, **Diamond**, **Stretch**, **Letters Rise**, **Letters Drop**, **Letters Focus**, **Letters Assemble**, **Words Rise**
+**Build In (35):** Appear, Fade In, Fly In, Float In, Rise Up, Zoom, Grow & Turn, Wipe, Split, Circle, Pop, Bounce, Drop, Spin In, Blur, Typing, Genie, **Flip In (3D)**, **Unfold (3D)**, **Focus In**, **Glitch**, **Light Speed**, **Roll In**, **Swoop In**, **Elastic**, **Neon Flicker**, **Diamond**, **Stretch**, **Letters Rise**, **Letters Drop**, **Letters Focus**, **Letters Assemble**, **Words Rise**, **Walk In**, **Swim In**
 
-**Build Out (25):** Disappear, Fade Out, Fly Out, Float Out, Sink Down, Zoom Out, Shrink & Turn, Wipe, Split, Circle, Pop, Spin Out, Blur, Genie, **Flip Out (3D)**, **Focus Out**, **Glitch**, **Light Speed**, **Roll Out**, **Swoop Out**, **Neon Flicker**, **Hinge & Fall**, **Collapse**, **Letters Fall**, **Words Scatter**
+**Build Out (27):** Disappear, Fade Out, Fly Out, Float Out, Sink Down, Zoom Out, Shrink & Turn, Wipe, Split, Circle, Pop, Spin Out, Blur, Genie, **Flip Out (3D)**, **Focus Out**, **Glitch**, **Light Speed**, **Roll Out**, **Swoop Out**, **Neon Flicker**, **Hinge & Fall**, **Collapse**, **Letters Fall**, **Words Scatter**, **Walk Out**, **Swim Out**
 
-**Action / emphasis (23):** Pulse, Spin, Grow/Shrink, Teeter, Shake, Jiggle, Bounce, Flash, Brighten, Transparency, **Heartbeat**, **Rubber Band**, **Tada**, **Wobble**, **Swing**, **Head Shake**, **Glow**, **Glitch**, **Float**, **Breathe**, **Flip (3D)**, **Blink**, **Color Cycle**
+**Action / emphasis (25):** Pulse, Spin, Grow/Shrink, Teeter, Shake, Jiggle, Bounce, Flash, Brighten, Transparency, **Heartbeat**, **Rubber Band**, **Tada**, **Wobble**, **Swing**, **Head Shake**, **Glow**, **Glitch**, **Float**, **Breathe**, **Flip (3D)**, **Blink**, **Color Cycle**, **Waddle (Walk in Place)**, **Swim in Place**
 
 **Letters / Words** effects animate each letter or word of a text box separately, staggered across the build's duration. Line breaks and kerning stay exactly as in the normal text. Text longer than 600 letters falls back to a fade.
+
+**Walk and swim:**
+- **Walk In / Walk Out** step the object sideways from (or off) the chosen edge. Each step surges forward, rocks onto the leading bottom corner and hops a little, like a cow plodding across.
+- **Swim In / Swim Out** travel in waves. The body tilts with the slope of the wave and flexes slightly, like a bacterium or fish swimming in.
+- **Waddle** and **Swim in Place** do the same on the spot. Turn on **Loop until next slide** for a creature that keeps moving.
+- **Move** (motion path) has a **Style**: Glide, Walk or Swim. Put the object where it should start (e.g. outside a frame), set **Move by** to reach the inside, and pick Swim.
+- Settings: **Step Height / Wave Height** and **Steps / Waves**. 0 means automatic, from the object's size and the distance. Duration sets the pace (2.4 s by default).
 
 **Loop until next slide:** any Action effect can loop for as long as the slide is on screen, for example a gently floating logo or a breathing call-to-action button. A looping effect doesn't hold up the next click.
 

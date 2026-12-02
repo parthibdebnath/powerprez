@@ -142,6 +142,26 @@ export interface Interaction {
   color?: string;
 }
 
+/**
+ * Liquid glass: the shape becomes a lens over whatever lies beneath it on the slide
+ * (src/render/Glass.tsx). Replaces the fill while set.
+ */
+export interface Glass {
+  /** Zoom of what's underneath (1 = none … 4). */
+  magnify: number;
+  /** Bending of the picture toward the rim (0..1). */
+  refraction: number;
+  /** Frosted blur, slide px (0..24). */
+  frost: number;
+  /** Tint colour and strength (0..1). */
+  tint: string;
+  tintAmount: number;
+  /** Light catching the rim (0..1). */
+  rim: number;
+  /** Thickness: darkening toward the edge (0..1). */
+  depth: number;
+}
+
 export interface ShapeElement extends BaseElement {
   type: 'shape';
   shape: ShapeKind;
@@ -150,6 +170,7 @@ export interface ShapeElement extends BaseElement {
   fill: Fill;
   stroke: Stroke | null;
   text: TextBody | null;
+  glass?: Glass | null;
 }
 
 export interface TextElement extends BaseElement {
@@ -336,6 +357,12 @@ export interface Animation {
   dockAt?: number;
   /** Emphasis: keep repeating until the slide is left (doesn't hold up the next click). */
   loop?: boolean;
+  /** Motion path style: travel by walking (stepping, rocking) or swimming (waves). */
+  gait?: 'walk' | 'swim';
+  /** Walk / swim builds and gaits: step height or wave height (slide px; unset = from object size). */
+  gaitSize?: number;
+  /** Walk / swim: number of steps or waves (unset/0 = from distance). */
+  gaitCount?: number;
 }
 
 export interface Slide {

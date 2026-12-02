@@ -124,6 +124,7 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
         { label: 'Text Box', shortcut: 'Mod+Shift+T', action: C.insertTextBox },
         { label: 'Shape', submenu: shapeSubmenu() },
         { label: 'Line', submenu: lineSubmenu() },
+        { label: 'Liquid Glass Magnifier', action: C.insertGlassLens },
         'sep',
         { label: 'Image…', shortcut: 'Mod+Shift+I', action: C.chooseImage },
         { label: 'Image from Web…', action: insertImageUrl },

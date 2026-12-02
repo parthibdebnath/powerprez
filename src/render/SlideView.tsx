@@ -1,6 +1,6 @@
-import { memo, type CSSProperties, type ReactNode } from 'react';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { Slide, Theme, SlideElement, Fill } from '../model/types';
-import { ElementView, HiddenCtx, StillCtx, type RenderMode } from './ElementView';
+import { ElementView, HiddenCtx, SlideCtx, StillCtx, type RenderMode } from './ElementView';
 import { fillCss } from './fill';
 import { useAssetsVersion } from './useAsset';
 import { resolveColor } from '../model/util';
@@ -38,9 +38,11 @@ interface Props {
 }
 
 export const SlideView = memo(function SlideView({ slide, theme, width, height, mode, hiddenIds, renderOverride, style, className, children, slideNumber }: Props) {
+  const glassCtx = useMemo(() => ({ slide, width, height, mode }), [slide, width, height, mode]);
   return (
     <div className={'slide ' + (className || '')} style={{ position: 'absolute', left: 0, top: 0, width, height, ...themeVars(theme), ...style }}>
       <SlideBackground fill={slideBackground(slide, theme)} theme={theme} />
+      <SlideCtx.Provider value={glassCtx}>
       <HiddenCtx.Provider value={hiddenIds ?? null}>
         {slide.elements.map((el) => {
           const o = renderOverride?.(el);
@@ -48,6 +50,7 @@ export const SlideView = memo(function SlideView({ slide, theme, width, height, 
           return <ElementView key={el.id} el={el} theme={theme} mode={mode} hidden={hiddenIds?.has(el.id)} />;
         })}
       </HiddenCtx.Provider>
+      </SlideCtx.Provider>
       {slideNumber != null && (
         <div style={{ position: 'absolute', right: 48, bottom: 32, fontSize: 24, color: resolveColor('@text2', theme), fontFamily: 'Inter Variable, system-ui', fontVariantNumeric: 'tabular-nums' }}>{slideNumber}</div>
       )}
