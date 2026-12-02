@@ -108,6 +108,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `glass-live.mjs [outdir] [throttle]` | Liquid glass while presenting: builds and loops under the lens, a lens sweeping on a Move path, a Morph under a growing lens; frame times |
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
 | `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes, typing, font changes, anchoring |
+| `passthrough-gap.mjs` | In-between slides hand off without a pause: frame-by-frame stillness at each join (fade, push, Morph, builds, chains, busy slides) |
 | `gaits.mjs [outdir] [throttle]` | Walk / swim builds, in place and on a motion path: filmstrips and frame times |
 | `genie-builds.mjs` | Genie build in/out really animates for shapes, text and images |
 | `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |

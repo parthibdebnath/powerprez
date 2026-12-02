@@ -115,7 +115,7 @@ function TransitionPanel() {
             onChange={(v) => C.updateDeck((d) => { const s = d.slides.find((x) => x.id === slide.id); if (!s) return; s.passThrough = v === 'through' || undefined; s.advanceAfter = v === 'click' ? null : v === 'through' ? 0 : 5000; })}
             options={[{ value: 'click', label: 'On Click' }, { value: 'auto', label: 'Automatically' }, 'sep', { value: 'through', label: 'In-Between Slide' }]} />
         </Row>
-        {slide.passThrough && <div className="insp-note">Plays its transition and builds without waiting for clicks, then goes straight on to the next slide. Chain several for a longer sequence; one click goes from the slide before to the next normal slide.</div>}
+        {slide.passThrough && <div className="insp-note">Plays its transition and builds without waiting for clicks, then goes straight on to the next slide. Chain several for a longer sequence; one click goes from the slide before to the next normal slide. With Smooth easing, the motion flows through it without slowing to a stop.</div>}
         {slide.advanceAfter != null && (
           <Row label={slide.passThrough ? 'Hold for' : 'After'}>
             <NumberField value={sec(slide.advanceAfter)} min={0} max={600} step={0.5} precision={1} unit="s" width={74}

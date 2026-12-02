@@ -43,6 +43,10 @@ export const EASINGS: Record<string, (t: number) => number> = {
   linear: (t) => t,
   easeIn: bezier(0.42, 0, 1, 1),
   easeOut: bezier(0, 0, 0.2, 1),
+  // Halves of "smooth" for transitions chained through in-between slides: speed up and arrive
+  // still moving (slope 1), or set off already moving and settle. Joined, they read as one motion.
+  flowOut: bezier(0.45, 0, 0.7, 0.7),
+  flowIn: bezier(0.3, 0.3, 0.25, 1),
   spring,
   bounce: bounceOut,
 };
@@ -52,6 +56,8 @@ export const CSS_EASINGS: Record<string, string> = {
   linear: 'linear',
   easeIn: 'cubic-bezier(0.42, 0, 1, 1)',
   easeOut: 'cubic-bezier(0, 0, 0.2, 1)',
+  flowOut: 'cubic-bezier(0.45, 0, 0.7, 0.7)',
+  flowIn: 'cubic-bezier(0.3, 0.3, 0.25, 1)',
   spring: 'linear(0, 0.2 6%, 0.58 14%, 0.86 22%, 1.03 31%, 1.07 38%, 1.05 46%, 1.0 60%, 0.99 72%, 1)',
   bounce: 'linear(0, 0.06, 0.25 18%, 1 36%, 0.81, 0.76, 0.81, 1, 0.94, 0.92, 0.94, 1 82%, 0.98, 1)',
   elastic: 'linear(0, 0.45 7%, 0.88 13%, 1.13 19%, 1.2 24%, 1.12 31%, 0.97 39%, 0.94 45%, 0.98 55%, 1.02 66%, 1 80%, 1)',

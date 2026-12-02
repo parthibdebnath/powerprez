@@ -862,7 +862,11 @@ export interface MorphStageProps {
   toRoot?: HTMLElement | null | (() => HTMLElement | null);
   fromHidden?: Set<string> | null;
   toHidden?: Set<string> | null;
-  onDone: () => void;
+  /** Called when finished, with the time (performance.now clock) the morph's timeline ended. */
+  onDone: (endedAt?: number) => void;
+  /** Clock start (performance.now clock) when it should run on from an earlier moment, so a
+   *  hand-off that took a frame or two catches up instead of pausing. Default: when it starts. */
+  startAt?: number;
   /** For tests / scrubbing: fixed progress (0..1), disables the clock. */
   fixedProgress?: number;
   /** false = pre-built and parked at frame 0 (armed); the clock starts when it turns true. */
@@ -871,6 +875,9 @@ export interface MorphStageProps {
   fromGifs?: Map<string, string> | null;
   toGifs?: Map<string, string> | null;
 }
+
+/** Most a chained transition will jump ahead to catch up with its timeline. */
+export const CATCH_UP_MS = 150;
 
 const resolveRoot = (r: MorphStageProps['fromRoot']) => (typeof r === 'function' ? r() : r ?? null);
 
@@ -898,19 +905,22 @@ export function MorphStage(props: MorphStageProps) {
       const r = requestAnimationFrame(apply); // after StrictMode effect replays (dev)
       return () => cancelAnimationFrame(r);
     }
-    // Paint frame 0 synchronously so the first browser paint is already correct.
-    fns.current.forEach((f) => f(0, 0));
-    if (props.running === false) return;
-    if (duration <= 0) { doneRef.current(); return; }
     let raf = 0;
-    const start = performance.now();
+    const now0 = performance.now();
+    const start = props.startAt != null ? Math.min(now0, Math.max(props.startAt, now0 - CATCH_UP_MS)) : now0;
+    // Paint the first frame synchronously so the first browser paint is already correct (frame 0,
+    // or further on when it's catching up with a chain it continues).
+    const p0 = props.running === false || duration <= 0 ? 0 : Math.min(0.999, (now0 - start) / duration);
+    fns.current.forEach((f) => f(ease(p0), p0));
+    if (props.running === false) return;
+    if (duration <= 0) { doneRef.current(start); return; }
     let finished = false;
     const tick = (now: number) => {
       const p = Math.min(1, (now - start) / duration);
       const e = ease(p);
       fns.current.forEach((f) => f(e, p));
       // Let the exact end frame paint before handing over to the slide, so nothing moves at the switch.
-      if (p >= 1) { raf = requestAnimationFrame(() => { finished = true; doneRef.current(); }); return; }
+      if (p >= 1) { raf = requestAnimationFrame(() => { finished = true; doneRef.current(start + duration); }); return; }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

@@ -4,7 +4,7 @@ import { SlideView } from '../render/SlideView';
 import { GifCtx } from '../render/ElementView';
 import { preloadAnimated, playbackUrlSync } from '../render/animatedImages';
 import type { SlideElement } from '../model/types';
-import { MorphStage } from '../engine/MorphStage';
+import { MorphStage, CATCH_UP_MS } from '../engine/MorphStage';
 import { buildSteps, stateAfter, effectKeyframes, applyPersist, NO_PERSIST, type Step, type Persist } from '../engine/animations';
 import { transitionSpec } from '../engine/transitions';
 import { findDeep } from '../model/groupGeom';
@@ -62,7 +62,13 @@ interface Props {
 interface Rect { x: number; y: number; w: number; h: number }
 /** Zoom jump: the new slide grows out of `rect` (or, `out`, shrinks back into it on return). */
 interface ZoomSpec { rect: Rect; out: boolean }
-interface TransitionRun { from: number; to: number; fromHidden: Set<string>; toHidden: Set<string>; key: number; zoom?: ZoomSpec }
+interface TransitionRun {
+  from: number; to: number; fromHidden: Set<string>; toHidden: Set<string>; key: number; zoom?: ZoomSpec;
+  /** Easing actually used (the slide's, or a flowing half of it at an in-between join). */
+  easing?: string;
+  /** Timeline start (performance.now clock) for a transition chained on from an in-between slide. */
+  startAt?: number;
+}
 /** A link jump, remembered so "Back" (and the end of a branch) can return to it. */
 interface HistEntry { from: number; step: number; to: number; zoom?: Rect }
 const ZOOM_MS = 950;
@@ -109,6 +115,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
 
   const slideIdx = ended ? (order[order.length - 1] ?? 0) : cur;
   const slide: Slide | undefined = deck.slides[slideIdx];
+  const slideRef = useRef(slide);
+  slideRef.current = slide;
   const steps: Step[] = slide ? stepsBySlide.get(slide.id) || [] : [];
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -189,6 +197,50 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     return j;
   }, [deck.slides, order]);
 
+  // ---------- In-between chains ----------
+  /** Slide has nothing to wait for: plays straight on to the next slide the moment it's shown. */
+  const flowsOn = useCallback((i: number) => {
+    const s = deck.slides[i];
+    if (!s?.passThrough || (s.advanceAfter ?? 0) > 0 || (stepsBySlide.get(s.id) || []).length) return false;
+    const n = deck.slides[nextOf(i)];
+    return !!n && n.transition.type !== 'none' && n.transition.duration > 0;
+  }, [deck.slides, stepsBySlide, nextOf]);
+  /** Final look of each in-between slide (after its builds), and whether that can be prepared
+   *  ahead: nothing its builds leave moved, turned or resized. */
+  const passEnd = useMemo(() => new Map(deck.slides.filter((s) => s.passThrough).map((s) => {
+    const st = stepsBySlide.get(s.id) || [];
+    const end = stateAfter(s, st, st.length);
+    return [s.id, { hidden: withIx(s.id, end.hidden), still: end.persist.size === 0 }];
+  })), [deck.slides, stepsBySlide, withIx]);
+  /** In-between slide that plays on by itself (builds allowed) to a next slide with a transition. */
+  const passesOn = useCallback((i: number) => {
+    const s = deck.slides[i];
+    if (!s?.passThrough || (s.advanceAfter ?? 0) > 0 || !passEnd.get(s.id)?.still) return false;
+    const n = deck.slides[nextOf(i)];
+    return !!n && n.transition.type !== 'none' && n.transition.duration > 0;
+  }, [deck.slides, passEnd, nextOf]);
+  /** The slides an in-between chain leads through after slide i, up to the next normal slide. */
+  const chainAfter = useCallback((i: number) => {
+    const out: number[] = [];
+    for (let j = nextOf(i); j < N && out.length < 8; j = nextOf(j)) { out.push(j); if (!deck.slides[j].passThrough) break; }
+    return out;
+  }, [deck.slides, N, nextOf]);
+  /** The Morphs an in-between chain plays from slide i on ([from, to] deck indices), while each
+   *  slide hands straight on to the next. */
+  const morphsFrom = useCallback((i: number) => {
+    const out: [number, number][] = [];
+    for (let j = i; j >= 0 && j < N && passesOn(j) && out.length < 8; ) {
+      const n = nextOf(j);
+      if (deck.slides[n].transition.type === 'morph') out.push([j, n]);
+      j = n;
+    }
+    return out;
+  }, [deck.slides, N, passesOn, nextOf]);
+  /** When the current in-between slide's own transition / builds ended (timeline time). */
+  const chainEnd = useRef<{ slideId: string; t: number } | null>(null);
+  /** Start time handed to the next transition when an in-between slide moves on by itself. */
+  const pendingStart = useRef<number | null>(null);
+
   // ---------- Fit ----------
   const [scale, setScale] = useState(1);
   useLayoutEffect(() => {
@@ -239,6 +291,9 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     runningAnims.current = [];
     const p = playingRef.current;
     if (p) setStep(p.step + 1);
+    let end = 0;
+    for (const a of anims) { const t = a.effect?.getComputedTiming().endTime; if (typeof a.startTime === 'number' && typeof t === 'number' && Number.isFinite(t)) end = Math.max(end, a.startTime + t); }
+    chainEnd.current = p && slideRef.current ? { slideId: slideRef.current.id, t: end || performance.now() } : null;
     setPlaying(null);
     // Cancel after React commits the new hidden set / persist (next frame) to avoid a flash.
     requestAnimationFrame(() => anims.forEach((a) => a.cancel()));
@@ -284,6 +339,14 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
       };
       anims.push(node.animate(spec.keyframes, ao), ...syncAnimate(root, node, el.id, spec.keyframes, ao));
     }
+    // On an in-between slide the builds run on from its transition (or the build before) without
+    // losing the frame or two it took to get here.
+    const c = chainEnd.current;
+    if (slide.passThrough && c && c.slideId === slide.id) {
+      const now = performance.now();
+      const t0 = Math.min(now, Math.max(c.t, now - CATCH_UP_MS));
+      for (const a of [...anims, ...loopAnims.current.filter((l) => l.step === playing.step && l.slideId === slide.id).map((l) => l.anim)]) a.startTime = t0;
+    }
     runningAnims.current = anims;
     let cancelled = false;
     Promise.all(anims.map((a) => a.finished.catch(() => null))).then(() => { if (!cancelled) finishStep(); });
@@ -306,14 +369,43 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     const st = toStep === 'end' ? toSteps.length : Math.min(toStep, toSteps.length);
     if (withTransition && !instant && (zoom || (t.type !== 'none' && t.duration > 0)) && !ended && slide && slide.id !== to.id) {
       const toHidden = st === 0 ? initHidden.get(to.id) || EMPTY : withIx(to.id, stateAfter(to, toSteps, st).hidden);
-      setTrans({ from: slideIdx, to: toIdx, fromHidden: baseState.hidden, toHidden, key: ++keySeq.current, zoom });
+      // Through an in-between slide the motion flows on instead of stopping and starting again
+      // (only for the default "smooth" easing; others are kept as chosen).
+      const auto = pendingStart.current != null;
+      let easing: string | undefined = t.easing;
+      if (!zoom && (t.easing ?? 'smooth') === 'smooth' && t.type !== 'fade') {
+        const arrive = auto && flowsOn(slideIdx);
+        const leave = toIdx === nextOf(slideIdx) && flowsOn(toIdx);
+        easing = arrive && leave ? 'linear' : arrive ? 'flowIn' : leave ? 'flowOut' : t.easing;
+      }
+      setTrans({ from: slideIdx, to: toIdx, fromHidden: baseState.hidden, toHidden, key: ++keySeq.current, zoom, easing, startAt: pendingStart.current ?? undefined });
     } else setTrans(null);
+    pendingStart.current = null;
+    chainEnd.current = null;
     setCur(toIdx);
     setStep(st);
     setPlaying(null);
-  }, [N, deck.slides, stepsBySlide, instant, ended, slide, slideIdx, baseState, initHidden, withIx]);
+  }, [N, deck.slides, stepsBySlide, instant, ended, slide, slideIdx, baseState, initHidden, withIx, flowsOn, nextOf]);
 
-  const endTransition = useCallback(() => setTrans(null), []);
+  const transRef = useRef(trans);
+  transRef.current = trans;
+  /** A transition finished; `endedAt` is when its timeline ended (for chaining on without a gap). */
+  const startSlideRef = useRef(startSlide);
+  startSlideRef.current = startSlide;
+  const endTransition = useCallback((endedAt?: number) => {
+    const tr = transRef.current;
+    const t = endedAt ?? performance.now();
+    if (tr) chainEnd.current = { slideId: deck.slides[tr.to].id, t };
+    // Into an in-between slide with nothing to wait for: go straight on, in this same update, so
+    // no frame passes between the two transitions.
+    if (tr && !tr.zoom && !instant && flowsOn(tr.to) && !deck.slides[tr.to].returnAfter && nextOf(tr.to) < N) {
+      pendingStart.current = t;
+      startSlideRef.current(nextOf(tr.to), true);
+      pendingStart.current = null;
+      return;
+    }
+    setTrans(null);
+  }, [deck.slides, instant, flowsOn, nextOf, N]);
 
   // Release playback URLs of slides that are no longer on screen (keeping shared ones).
   useEffect(() => {
@@ -356,15 +448,25 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     const from = deck.slides[trans.from], to = deck.slides[trans.to];
     if (to.transition.type === 'morph' && !trans.zoom) return;
     const z = trans.zoom ? zoomFrames(trans.zoom, W, H) : null;
-    const spec = z ?? transitionSpec(to.transition.type, to.transition.direction, to.transition.easing);
-    const opts: KeyframeAnimationOptions = { duration: z ? ZOOM_MS : to.transition.duration, easing: spec.easing, fill: 'both' };
+    const spec = z ?? transitionSpec(to.transition.type, to.transition.direction, trans.easing ?? to.transition.easing);
+    const duration = z ? ZOOM_MS : to.transition.duration;
+    const opts: KeyframeAnimationOptions = { duration, easing: spec.easing, fill: 'both' };
     const list: Animation[] = [];
     const fromEl = roots.current.get(from.id), toEl = roots.current.get(to.id);
     if (spec.out && fromEl) list.push(fromEl.animate(spec.out, opts));
     if (spec.in && toEl) list.push(toEl.animate(spec.in, opts));
+    // Chained on from an in-between slide: run on its timeline (catching up a frame or two).
+    const now = performance.now();
+    const start = trans.startAt != null ? Math.min(now, Math.max(trans.startAt, now - CATCH_UP_MS)) : null;
+    if (start != null) for (const a of list) a.startTime = start;
     runningAnims.current = list;
     let cancelled = false;
-    Promise.all(list.map((a) => a.finished.catch(() => null))).then(() => { if (!cancelled) { runningAnims.current = []; setTrans(null); } });
+    Promise.all(list.map((a) => a.finished.catch(() => null))).then(() => {
+      if (cancelled) return;
+      runningAnims.current = [];
+      const st = list[0]?.startTime;
+      endTransition(typeof st === 'number' ? st + duration : undefined);
+    });
     if (!list.length) setTrans(null);
     return () => { cancelled = true; list.forEach((a) => a.cancel()); };
   }, [trans]); // eslint-disable-line
@@ -379,7 +481,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     if (trans || !slide) return;
     return whenIdle(() => setPrefetchFor(slide.id));
   }, [slide?.id, trans]); // eslint-disable-line
-  const prefetched = !!slide && prefetchFor === slide.id;
+  // An in-between slide's next slides were already put in place (hidden) by the slide before it.
+  const prefetched = !!slide && (prefetchFor === slide.id || !!slide.passThrough);
   const canArm = !instant && prefetched && !trans && !playing && !ended && !!slide && !!nextSlide && nextSlide.id !== slide.id &&
     step >= steps.length && nextSlide.transition.type === 'morph' && nextSlide.transition.duration > 0 && !(returning && histTop.zoom);
   const armKey = canArm ? `${slide!.id}>${nextSlide!.id}` : null;
@@ -389,6 +492,20 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     // Build while idle so the click is instant.
     return whenIdle(() => setArmed(armKey));
   }, [armKey]);
+  // An in-between slide builds the Morph to its next slide straight away (no waiting for idle).
+  const armedNow = !!armKey && (armed === armKey || !!slide?.passThrough);
+  // Morphs further along an in-between chain are built ahead too, one per idle moment while the
+  // slide before the chain is shown, and kept until they've played, so no hand-off builds anything.
+  const [parked, setParked] = useState<string[]>([]);
+  const chainStart = !instant && !ended && slide && !slide.passThrough && nextSlide?.passThrough && !returning && prefetched ? nextIdx : -1;
+  const parkWant = useMemo(() => (chainStart >= 0 ? morphsFrom(chainStart).map(([a, b]) => `${deck.slides[a].id}>${deck.slides[b].id}`) : null), [chainStart, morphsFrom, deck.slides]);
+  useEffect(() => {
+    if (trans || playing || !parkWant) return;
+    const missing = parkWant.find((k) => !parked.includes(k));
+    if (!missing) { if (parked.some((k) => !parkWant.includes(k))) setParked(parked.filter((k) => parkWant.includes(k))); return; }
+    return whenIdle(() => setParked((p) => [...p.filter((k) => parkWant.includes(k)), missing]));
+  }, [parkWant, parked, trans, playing]);
+  useEffect(() => { if (!slide?.passThrough && !trans && !parkWant && parked.length) setParked([]); }, [slide, trans, parkWant, parked]);
 
   // ---------- Navigation ----------
   /** Return to the slide the last link jump came from (zooming back out if it zoomed in). */
@@ -520,10 +637,20 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     if (ms == null || ms < 0) return;
     // In-between slides hand off immediately: wait only until the next slide (or its Morph)
     // is pre-built, so the hand-off is as smooth as a click.
-    if (slide.passThrough && nextSlide && (!prefetched || (canArm && armed !== armKey))) return;
+    if (slide.passThrough && nextSlide && (!prefetched || (canArm && !armedNow))) return;
+    if (slide.passThrough) {
+      // Move on at the exact moment the hold ends, measured from when the slide finished playing.
+      const c = chainEnd.current;
+      const at = (c && c.slideId === slide.id ? c.t : performance.now()) + ms;
+      const go = () => { pendingStart.current = at; next(); pendingStart.current = null; };
+      const wait = at - performance.now();
+      if (wait <= 1) { go(); return; }
+      const t = setTimeout(go, wait);
+      return () => clearTimeout(t);
+    }
     const t = setTimeout(() => next(), ms);
     return () => clearTimeout(t);
-  }, [slide, trans, playing, ended, step, steps.length, next, prefetched, canArm, armed, armKey, nextSlide]);
+  }, [slide, trans, playing, ended, step, steps.length, next, prefetched, canArm, armedNow, nextSlide]);
 
   // ---------- Keyboard ----------
   const typed = useRef('');
@@ -604,7 +731,19 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
 
   type L = { s: Slide; hidden: Set<string>; z: number; visible: boolean };
   const layers: L[] = [];
-  let morph: ReactNode = null;
+  const morphs: ReactNode[] = [];
+  /** A Morph built ahead and parked at its first frame (hidden) until its slide hands on to it. */
+  const parkedMorph = (a: number, b: number) => {
+    const from = deck.slides[a], to = deck.slides[b];
+    const key = `${from.id}>${to.id}`;
+    if (!parked.includes(key) || morphs.some((m) => (m as { key?: string }).key === 'm:' + key)) return;
+    morphs.push(
+      <MorphLayer key={'m:' + key} from={from} to={to} deck={deck} running={false}
+        fromRoot={() => roots.current.get(from.id) || null} toRoot={() => roots.current.get(to.id) || null}
+        fromHidden={passEnd.get(from.id)?.hidden || EMPTY} toHidden={initHidden.get(to.id) || EMPTY} onDone={endTransition}
+        fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={null} />,
+    );
+  };
   let spec: ReturnType<typeof transitionSpec> | null = null;
   if (!ended && trans) {
     const from = deck.slides[trans.from], to = deck.slides[trans.to];
@@ -613,25 +752,34 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     spec = trans.zoom ? zoomFrames(trans.zoom, W, H) : isMorph ? null : transitionSpec(t.type, t.direction, t.easing);
     layers.push({ s: from, hidden: trans.fromHidden, z: spec?.inBelow ? 2 : 1, visible: true });
     layers.push({ s: to, hidden: trans.toHidden, z: spec?.inBelow ? 1 : 2, visible: !isMorph });
+    // Into an in-between slide: keep the slides it leads on to in place, so it can hand off at once.
+    if (to.passThrough) for (const j of chainAfter(trans.to)) if (j !== trans.from && j !== trans.to) layers.push({ s: deck.slides[j], hidden: initHidden.get(deck.slides[j].id) || EMPTY, z: 0, visible: false });
     if (isMorph) {
-      morph = (
-        <MorphLayer key={`m:${from.id}>${to.id}`} from={from} to={to} deck={deck} running
+      morphs.push(
+        <MorphLayer key={`m:${from.id}>${to.id}`} from={from} to={to} deck={deck} running easingName={trans.easing ?? t.easing} startAt={trans.startAt}
           fromRoot={() => roots.current.get(from.id) || null} toRoot={() => roots.current.get(to.id) || null}
           fromHidden={trans.fromHidden} toHidden={trans.toHidden} onDone={endTransition}
-          fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={gifMaps.current.get(to.id) ?? null} />
+          fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={gifMaps.current.get(to.id) ?? null} />,
       );
     }
+    if (to.passThrough) for (const [a, b] of morphsFrom(trans.to)) parkedMorph(a, b);
   } else if (!ended && slide) {
     layers.push({ s: slide, hidden: hiddenNow, z: 1, visible: true });
-    if (nextSlide && nextSlide.id !== slide.id && (prefetched || trans)) layers.push({ s: nextSlide, hidden: initHidden.get(nextSlide.id) || EMPTY, z: 0, visible: false });
-    if (armed && armed === armKey && nextSlide) {
-      morph = (
+    if (nextSlide && nextSlide.id !== slide.id && (prefetched || trans)) {
+      layers.push({ s: nextSlide, hidden: initHidden.get(nextSlide.id) || EMPTY, z: 0, visible: false });
+      // Next up is an in-between slide: also have the slides it plays on to ready.
+      if (nextSlide.passThrough && !returning) for (const j of chainAfter(nextIdx)) if (j !== slideIdx && deck.slides[j].id !== nextSlide.id && !layers.some((l) => l.s.id === deck.slides[j].id)) layers.push({ s: deck.slides[j], hidden: initHidden.get(deck.slides[j].id) || EMPTY, z: 0, visible: false });
+    }
+    if (armedNow && nextSlide) {
+      morphs.push(
         <MorphLayer key={`m:${slide.id}>${nextSlide.id}`} from={slide} to={nextSlide} deck={deck} running={false}
           fromRoot={() => roots.current.get(slide.id) || null} toRoot={() => roots.current.get(nextSlide.id) || null}
           fromHidden={baseState.hidden} toHidden={initHidden.get(nextSlide.id) || EMPTY} onDone={endTransition}
-          fromGifs={gifMaps.current.get(slide.id) ?? null} toGifs={null} />
+          fromGifs={gifMaps.current.get(slide.id) ?? null} toGifs={null} />,
       );
     }
+    if (slide.passThrough) for (const [a, b] of morphsFrom(slideIdx)) parkedMorph(a, b);
+    else if (chainStart >= 0) for (const [a, b] of morphsFrom(chainStart)) parkedMorph(a, b);
   }
 
   return (
@@ -648,7 +796,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
             </div>
           ))}
         </div>
-        {morph}
+        {morphs}
         {ended && <div className="player-end">End of slideshow. Click to exit.</div>}
       </div>
       {screen !== 'none' && <div className={'player-screen ' + screen} />}
@@ -680,16 +828,16 @@ function zoomFrames(z: ZoomSpec, W: number, H: number): ReturnType<typeof transi
   };
 }
 
-const MorphLayer = memo(function MorphLayer({ from, to, deck, running, fromRoot, toRoot, fromHidden, toHidden, onDone, fromGifs, toGifs }: {
+const MorphLayer = memo(function MorphLayer({ from, to, deck, running, fromRoot, toRoot, fromHidden, toHidden, onDone, fromGifs, toGifs, easingName, startAt }: {
   fromGifs: Map<string, string> | null; toGifs: Map<string, string> | null;
   from: Slide; to: Slide; deck: Deck; running: boolean; fromRoot: () => HTMLElement | null; toRoot: () => HTMLElement | null;
-  fromHidden: Set<string>; toHidden: Set<string>; onDone: () => void;
+  fromHidden: Set<string>; toHidden: Set<string>; onDone: (endedAt?: number) => void; easingName?: string; startAt?: number;
 }) {
   const t = to.transition;
   return (
     <div className="player-layer" style={{ zIndex: 5, visibility: running ? 'visible' : 'hidden' }}>
       <MorphStage from={from} to={to} theme={deck.theme} width={deck.width} height={deck.height}
-        duration={t.duration} easingName={t.easing} mode={t.morphMode}
+        duration={t.duration} easingName={easingName ?? t.easing} mode={t.morphMode} startAt={startAt}
         fromRoot={fromRoot} toRoot={toRoot} fromHidden={fromHidden} toHidden={toHidden} fromGifs={fromGifs} toGifs={toGifs}
         running={running} onDone={onDone} />
     </div>
