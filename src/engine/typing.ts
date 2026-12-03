@@ -1,4 +1,5 @@
 import type { Animation as Build, SlideElement } from '../model/types';
+import { ownTextBlock } from '../render/ownText';
 
 // "Typing" build: a text box's contents appear as if typed live, character by character
 // (or word by word), with an optional blinking cursor. The final layout is fixed from the
@@ -82,7 +83,7 @@ export function typingDuration(a: Build, el: SlideElement | undefined): number {
  * (finish() = reveal everything). Restores the original markup when done.
  */
 export function runTyping(node: HTMLElement, a: Build, opacity: number, delay: number, duration: number): Animation | null {
-  const tb = node.querySelector<HTMLElement>('.tb');
+  const tb = ownTextBlock(node);
   if (!tb) return null;
   const original = tb.innerHTML;
   const o = typingOpts(a);

@@ -14,6 +14,7 @@ import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
 import { dashArray, linearEndpoints } from '../render/fill';
 import { lerp, clamp, mixColor, resolveColor, parseColor, aabb, type Box } from '../model/util';
+import { ownTextBlock } from '../render/ownText';
 
 // ============================================================================
 // Morph transition.
@@ -90,7 +91,7 @@ const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new (Intl
 
 function measureTokens(root: HTMLElement, elId: string, mode: MorphMode, W: number): Token[] | null {
   const host = root.querySelector(`[data-el="${CSS.escape(elId)}"]`);
-  const tb = host?.querySelector('.tb') as HTMLElement | null;
+  const tb = ownTextBlock(host);
   if (!tb) return null;
   const rr = root.getBoundingClientRect();
   const scale = rr.width / W;

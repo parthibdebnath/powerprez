@@ -107,8 +107,9 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
 | `glass.mjs [outdir] [throttle]` | Liquid glass lens: shows what's beneath, selection, presets, frame times dragging it and presenting it |
 | `glass-live.mjs [outdir] [throttle]` | Liquid glass while presenting: builds and loops under the lens, a lens sweeping on a Move path, a Morph under a growing lens; frame times |
+| `glass-shift.mjs` | A liquid-glass lens shows what lies beneath it in the same place at different screen sizes and pixel densities (editor and slideshow) |
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
-| `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes, typing, font changes, anchoring |
+| `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes (glass ones too), typing, font changes, anchoring |
 | `passthrough-gap.mjs` | In-between slides hand off without a pause: frame-by-frame stillness at each join (fade, push, Morph, builds, chains, busy slides) |
 | `sounds.mjs [outdir]` | Sounds on builds and transitions: picks an audio file in the inspector, presents, and checks each clip starts on time, plays, loops and stops |
 | `gaits.mjs [outdir] [throttle]` | Walk / swim builds, in place and on a motion path: filmstrips and frame times |

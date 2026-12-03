@@ -122,7 +122,26 @@ await page.mouse.move(hd.x, hd.y); await page.mouse.down(); await page.mouse.mov
 const after = await fit(tid);
 check(after.autofit === 'resize' && near(after), `dragging the width switches to wrapping at that width, height still fits (${JSON.stringify(after)})`);
 
-const shownInPanel = await page.evaluate((id) => { window.__pp.E.select([id]); window.__pp.E.useEditor.setState({ inspector: 'format' }); return true; }, sid);
+// 5) a liquid-glass shape over a big text box sizes to its own text, not the copy of what's beneath it
+const lens = await page.evaluate(() => {
+  const { E } = window.__pp;
+  const s = E.useEditor.getState();
+  const tpl = s.deck.slides[0].elements.find((e) => e.type === 'text');
+  E.update((d) => {
+    const sl = d.slides.find((x) => x.id === s.slideId);
+    sl.elements.push({ ...JSON.parse(JSON.stringify(tpl)), id: 'big', x: 100, y: 100, w: 1700, h: 600, text: { ...JSON.parse(JSON.stringify(tpl.text)), html: '<p>A long line of text sitting underneath the glass lens</p><p>and another</p><p>and another</p>', autofit: 'none' } });
+    sl.elements.push({ id: 'lensT', type: 'shape', name: 'Glass', shape: 'roundRect', adj: 0.2, x: 600, y: 200, w: 500, h: 300, rot: 0, opacity: 1, fill: { type: 'none' }, stroke: null,
+      text: { html: '<p>Lens</p>', style: { ...JSON.parse(JSON.stringify(tpl.text.style)), fontSize: 40, align: 'center' }, vAlign: 'middle', padding: [8, 12, 8, 12], autofit: 'hug' },
+      glass: { magnify: 1.5, refraction: 0.4, frost: 0, tint: '#ffffff', tintAmount: 0.05, rim: 0.6, depth: 0.3 } });
+  });
+  return true;
+});
+void lens;
+await sleep(800);
+const lg = await page.evaluate(() => { const s = window.__pp.E.useEditor.getState(); const e = s.deck.slides.find((x) => x.id === s.slideId).elements.find((x) => x.id === 'lensT'); return { x: Math.round(e.x), w: Math.round(e.w), h: Math.round(e.h) }; });
+check(lg.w < 200 && lg.h < 80 && Math.abs(lg.x + lg.w / 2 - 850) <= 2, `glass shape hugs its own text, not the text beneath the lens (${JSON.stringify(lg)})`);
+
+const shownInPanel =await page.evaluate((id) => { window.__pp.E.select([id]); window.__pp.E.useEditor.setState({ inspector: 'format' }); return true; }, sid);
 void shownInPanel;
 await page.screenshot({ path: `${out}/autofit-2.png` });
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');

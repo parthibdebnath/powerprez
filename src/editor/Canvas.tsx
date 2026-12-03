@@ -17,6 +17,7 @@ import { CropOverlay } from './CropOverlay';
 import { openContextMenu } from '../ui/Menu';
 import { elementMenu, canvasMenu } from './menus';
 import { useUI, GRID } from '../store/ui';
+import { ownTextBlock } from '../render/ownText';
 
 const PAD = 56; // canvas margin around the slide (screen px)
 
@@ -195,7 +196,7 @@ export function Canvas() {
       for (const e of all) {
         const t = fitBody(e);
         if (!t) continue;
-        const host = stage.querySelector<HTMLElement>(`[data-el="${CSS.escape(e.id)}"] .tb`) ||
+        const host = ownTextBlock(stage.querySelector(`[data-el="${CSS.escape(e.id)}"]`)) ||
           (editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : null);
         const node = editingId === e.id ? stage.querySelector<HTMLElement>('.text-editor-host .tb') : host;
         if (!node) continue;

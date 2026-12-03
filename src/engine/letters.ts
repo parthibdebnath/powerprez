@@ -1,6 +1,7 @@
 import type { Animation as Build } from '../model/types';
 import { LETTER_EFFECTS } from './animations';
 import { CSS_EASINGS } from './easing';
+import { ownTextBlocks } from '../render/ownText';
 
 // Kinetic-typography builds: each letter (or word) of a text object animates on its own,
 // staggered across the build's duration. Letters are wrapped in plain inline spans, so
@@ -20,7 +21,7 @@ function rng(seed: string) {
 
 /** Wrap letters (or words) of every text block in `node` in spans. Returns the spans in reading order. */
 function split(node: HTMLElement, words: boolean): { units: HTMLSpanElement[]; restore: () => void } | null {
-  const blocks = [...node.querySelectorAll<HTMLElement>('.tb')];
+  const blocks = ownTextBlocks(node);
   if (!blocks.length) return null;
   const originals = blocks.map((b) => b.innerHTML);
   const restore = () => blocks.forEach((b, i) => { b.innerHTML = originals[i]; });
