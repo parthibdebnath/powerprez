@@ -12,6 +12,9 @@ things out from it, like how far a guess was from the real price.
 3. **Slide 2:** add a text box, open **Format › Text › Live Values**, choose
    **Show: How Far Off (%)**, **Answer: guess**, **Real Value: price**, then **Insert into Text**.
    It adds `{{ pctoff(guess, price) | 0.0% }}`, and the canvas shows the result for the previews.
+   To skip the fixed value, pick **Real Value: A Number…** and type it (`249`, `2.2m`, `$2,200,000`):
+   that gives `{{ pctoff(guess, 2200000) | 0.0% }}`. **All Values…** opens the list of every value in
+   the deck (Document › Live Values), where you can rename, change or delete them.
 4. Present. On slide 1, type the number (no need to click first) and press **Enter**. Slide 2
    shows the answer.
 

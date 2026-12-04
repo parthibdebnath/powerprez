@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SlideElement, Variable } from '../model/types';
 import { useEditor } from '../store/editor';
 import { Section, Row, PopUp, Segmented, Switch } from '../ui/controls';
-import { evalToken, splitFormat, tokensIn } from '../engine/formula';
+import { evalToken, parseNumber, splitFormat, tokensIn } from '../engine/formula';
 import { makeScope, live } from '../engine/live';
 import { useLiveVersion } from '../render/live';
 import { addVariable, deleteVariable, insertFormula, renameVariable, setAnswerField, setAnswerOptions, setVariableValue } from '../editor/liveValues';
@@ -56,6 +56,9 @@ const TEMPLATES: Template[] = [
   { id: 'close', label: 'Close or Not', two: true, make: (a, b) => `if(pctoff(${a}, ${b}) <= 10, "So close!", "Not quite")`, hint: 'Within 10% counts as close. Change the number or the words.' },
   { id: 'stars', label: 'Star Rating', two: true, make: (a, b) => `stars(accuracy(${a}, ${b}) / 20)`, hint: 'Five stars for a perfect answer, one fewer for every 20% it is off.' },
 ];
+
+/** The Real Value pop-up's choice for typing a number instead of picking a value. */
+const TYPED = '\u0000number';
 
 function useScope(vars: Variable[]) {
   return useMemo(() => makeScope(vars, false, new Map()), [vars]);
@@ -139,18 +142,23 @@ function FormulaBuilder({ el, vars }: { el: SlideElement; vars: Variable[] }) {
   const [tpl, setTpl] = useState(firstFixed && firstAnswer ? 'pctoff' : 'value');
   const [a, setA] = useState(firstAnswer);
   const [b, setB] = useState(firstFixed);
+  // the real value can also be a number typed here ("2.2m", "$2,200,000")
+  const [typed, setTyped] = useState(!firstFixed);
+  const [num, setNum] = useState('');
+  const numVal = parseNumber(num);
+  const bExpr = typed ? (numVal === null ? '' : String(numVal)) : b;
   // values made after this opened (or renamed) are picked up
   useEffect(() => { if (!vars.some((v) => v.name === a)) setA(firstAnswer); }, [vars, a, firstAnswer]);
   useEffect(() => { if (b && !vars.some((v) => v.name === b)) setB(firstFixed); else if (!b && firstFixed) setB(firstFixed); }, [vars, b, firstFixed]);
   const t = TEMPLATES.find((x) => x.id === tpl)!;
   const [formula, setFormula] = useState('');
   const [edited, setEdited] = useState(false);
-  const made = a && (!t.two || b) ? t.make(a, b) : '';
+  const made = a && (!t.two || bExpr) ? t.make(a, bExpr) : '';
   const text = edited ? formula : made;
   const [expr, pattern] = splitFormat(text);
   const r = text.trim() ? evalToken(text, scope) : null;
   const names = vars.map((v) => ({ value: v.name, label: v.name + (answers.has(v.id) ? '  (answer)' : '') }));
-  const addFixed = () => { const id = addVariable('real', '100'); requestAnimationFrame(() => { const n = useEditor.getState().deck?.variables?.find((x) => x.id === id)?.name; if (n) setB(n); }); };
+  const addFixed = () => { const id = addVariable('real', '100'); requestAnimationFrame(() => { const n = useEditor.getState().deck?.variables?.find((x) => x.id === id)?.name; if (n) { setB(n); setTyped(false); setEdited(false); } }); };
 
   if (!vars.length) return (
     <>
@@ -168,8 +176,15 @@ function FormulaBuilder({ el, vars }: { el: SlideElement; vars: Variable[] }) {
       </Row>
       {t.two && (
         <Row label="Real Value">
-          {vars.length > 1 || firstFixed ? <PopUp<string> value={b} options={names} onChange={(x) => { setB(x); setEdited(false); }} /> : null}
+          <PopUp<string> value={typed ? TYPED : b} options={[...names, 'sep', { value: TYPED, label: 'A Number…' }]}
+            onChange={(x) => { if (x === TYPED) setTyped(true); else { setB(x); setTyped(false); } setEdited(false); }} />
           <button className="btn" title="Add a fixed value, like the real price" onClick={addFixed}>New…</button>
+        </Row>
+      )}
+      {t.two && typed && (
+        <Row label="Number">
+          <input className="field" style={{ flex: 1, minWidth: 0 }} value={num} placeholder="e.g. 2.2m or $2,200,000" spellCheck={false} onKeyDown={stop}
+            onChange={(e) => { setNum(e.target.value); setEdited(false); }} />
         </Row>
       )}
       <Row label="Format">
@@ -180,11 +195,13 @@ function FormulaBuilder({ el, vars }: { el: SlideElement; vars: Variable[] }) {
           onChange={(e) => { setFormula(e.target.value); setEdited(true); }} />
       </Row>
       <p className={'insp-hint' + (r?.error ? ' err' : '')}>
+        {t.two && typed && num.trim() && numVal === null ? '⚠ That isn’t a number. Try 2200000, 2.2m or $2,200,000.' : null}
         {r ? (r.error ? `⚠ ${r.error}` : r.missing ? 'Give the values a preview to see the result.' : `With the previews: ${r.text}`) : ''}
         {!edited && <><br />{t.hint}</>}
       </p>
       <Row>
         <button className="btn primary" disabled={!text.trim() || !!r?.error} onMouseDown={(e) => e.preventDefault()} onClick={() => insertFormula(el, text)}>Insert into Text</button>
+        <button className="btn" title="See, rename, change or delete every value in the deck" onClick={() => useEditor.setState({ inspector: 'document' })}>All Values…</button>
       </Row>
       <details className="lv-help">
         <summary>Formula help</summary>
