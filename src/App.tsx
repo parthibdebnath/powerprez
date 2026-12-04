@@ -21,6 +21,9 @@ const CloudHost = lazy(() => import('./ui/Cloud').then((m) => ({ default: m.Clou
 const Spin = () => <div className="center-fill"><div className="spinner" /></div>;
 import './styles/ui.css';
 import './styles/app.css';
+import { ShowGuard } from './present/ShowGuard';
+import { SafeShow } from './present/SafeShow';
+import { useWakeLock } from './present/wakeLock';
 
 function Toast() {
   const t = useEditor((s) => s.toast);
@@ -67,6 +70,7 @@ function EditorRoute({ id }: { id: string }) {
 
 /** Audience window for presenter view (driven over BroadcastChannel). */
 function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; publicId?: boolean }) {
+  useWakeLock();
   const [deck, setDeck] = useState<Deck | null>(null);
   const [ended, setEnded] = useState(false);
   const player = useRef<PlayerControl>(null);
@@ -97,7 +101,7 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
   if (!deck) return <div className="center-fill dark"><div className="spinner" /></div>;
   return (
     <div className="audience" onClick={() => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => setNeedsFs(false)).catch(() => {}); }}>
-      <Player ref={player} deck={deck} startIndex={slide} interactive={false} />
+      <ShowGuard start={slide} total={deck.slides.length} safe={(st) => <SafeShow ref={player} deck={deck} startIndex={st} keys={false} />}>{(st, k, track) => <Player key={k} ref={player} deck={deck} startIndex={st} interactive={false} onIndex={track} />}</ShowGuard>
       {needsFs && !document.fullscreenElement && <div className="aud-hint">Move this window to the projector, then click to go full screen</div>}
     </div>
   );

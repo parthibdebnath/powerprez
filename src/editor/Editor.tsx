@@ -106,7 +106,7 @@ function PreviewOverlay() {
 // ---------------- Shell ----------------
 
 // Test hook (dev + automated QA only).
-if (import.meta.env.DEV || new URLSearchParams(location.search).has('qa')) {
+if (import.meta.env.DEV || sessionStorage.getItem('pp-qa') === '1') {
   import('./commands').then((C) => import('../store/editor').then((E) => { (window as unknown as Record<string, unknown>).__pp = { C, E }; }));
 }
 

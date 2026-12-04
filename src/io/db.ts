@@ -205,6 +205,40 @@ export async function preloadDeckAssets(deck: Deck): Promise<void> {
   await Promise.all(Object.keys(deck.assets).map((id) => deck.assets[id].url ? Promise.resolve() : loadAssetUrl(id)));
 }
 
+/**
+ * Download a published deck's files into memory, retrying failures, so that once the show starts
+ * it no longer depends on the network (a flaky school Wi-Fi can't leave a picture missing mid-talk).
+ * Very large videos keep streaming from the web. Gives up waiting after `timeoutMs` (whatever hasn't
+ * arrived keeps loading in the background) and never rejects.
+ */
+export async function cacheRemoteAssets(deck: Deck, onProgress?: (done: number, total: number) => void, timeoutMs = 45000): Promise<void> {
+  const list = Object.values(deck.assets).filter((a) => a.url && !urls.get(a.id)?.startsWith('blob:') && !(a.mime?.startsWith('video/') && (a.size || 0) > 80 * 1024 * 1024));
+  if (!list.length) return;
+  let done = 0;
+  const one = async (a: (typeof list)[number]) => {
+    for (let k = 0; k < 4; k++) {
+      try {
+        const r = await fetch(a.url!);
+        if (r.ok) {
+          const b = await r.blob();
+          if (a.mime) mimes.set(a.id, a.mime);
+          urls.set(a.id, URL.createObjectURL(b));
+          blobCache.set(a.id, Promise.resolve(b));
+          break;
+        }
+        if (r.status === 404 || r.status === 403) break;
+      } catch { /* retry */ }
+      await new Promise((res) => setTimeout(res, 500 * 2 ** k));
+    }
+    onProgress?.(++done, list.length);
+  };
+  const queue = [...list];
+  const worker = async () => { for (let a = queue.shift(); a; a = queue.shift()) await one(a); };
+  const all = Promise.all(Array.from({ length: Math.min(4, list.length) }, worker)).then(() => listeners.forEach((l) => l()));
+  await Promise.race([all, new Promise((res) => setTimeout(res, timeoutMs))]);
+  listeners.forEach((l) => l());
+}
+
 // ---------------- Raw bytes (for GIF stills / restarts) ----------------
 
 const blobCache = new Map<string, Promise<Blob | null>>();

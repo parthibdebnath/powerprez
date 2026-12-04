@@ -8,6 +8,9 @@ import { preloadDeckAssets, assetUrlSync } from '../io/db';
 import { loadDeckFonts } from '../render/fontLoad';
 import { useEditor, toast } from '../store/editor';
 import { appUrl } from '../router';
+import { ShowGuard } from './ShowGuard';
+import { SafeShow } from './SafeShow';
+import { useWakeLock } from './wakeLock';
 
 export type ChannelMsg =
   | { type: 'cmd'; cmd: 'next' | 'prev' }
@@ -87,6 +90,7 @@ interface Props {
 }
 
 export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUrl, channelId }: Props) {
+  useWakeLock();
   const storeDeck = useEditor((s) => s.deck);
   const docId = useEditor((s) => s.docId);
   const deck = (deckProp || storeDeck)!;
@@ -114,20 +118,55 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   }, []); // eslint-disable-line
 
   // Fullscreen (audience view) — presenter mode stays windowed.
+  // Leaving full screen only ends the show when it was the presenter's Esc. Switching windows, a
+  // notification or plugging in a projector can also end full screen: then the show carries on and
+  // the next click or key press goes back to full screen.
   useEffect(() => {
+    type Kb = { lock?: (keys: string[]) => Promise<void>; unlock?: () => void };
+    const kb = (navigator as unknown as { keyboard?: Kb }).keyboard;
+    // Chrome / Edge: claim Esc while full screen, so a tap reaches the slideshow (which ends the show)
+    // and the browser only leaves full screen on a long press.
+    let escLocked = false;
+    const lockEsc = () => { if (document.fullscreenElement && kb?.lock) kb.lock(['Escape']).then(() => { escLocked = true; }, () => { escLocked = false; }); };
     // Usually already full screen (requested synchronously by the Play action).
-    if (!presenterMode && !document.fullscreenElement && navigator.userActivation?.isActive) document.documentElement.requestFullscreen?.().catch(() => {});
+    if (!presenterMode && !document.fullscreenElement && navigator.userActivation?.isActive) document.documentElement.requestFullscreen?.().then(lockEsc, () => {});
+    else lockEsc();
+    let lastAway = 0; // last time the window was hidden or lost focus
+    const away = () => { lastAway = performance.now(); };
+    const onVis = () => { if (document.visibilityState === 'hidden') away(); };
+    let wantFs = false;
+    const restore = () => {
+      if (!wantFs || document.fullscreenElement || presenterMode) return;
+      wantFs = false;
+      document.documentElement.requestFullscreen?.().then(lockEsc, () => {});
+    };
     const onFs = () => {
       const now = !!document.fullscreenElement;
       setFs(now);
-      // Esc in full screen is swallowed by the browser: treat leaving full screen as "end show",
-      // unless the presenter toggled it on purpose (F / button).
-      if (!now && !manualFs.current && !presenterMode) onExitRef.current();
+      if (now) { lockEsc(); manualFs.current = false; return; }
+      const wasLocked = escLocked;
+      escLocked = false;
+      if (!manualFs.current && !presenterMode) {
+        // Without the Esc lock, a full-screen exit while the window is in front is taken as Esc
+        // (the browser swallows that key); one while it's hidden or just lost focus is not.
+        const accidental = wasLocked || document.visibilityState === 'hidden' || !document.hasFocus() || performance.now() - lastAway < 1500;
+        if (accidental) wantFs = true;
+        else onExitRef.current();
+      }
       manualFs.current = false;
     };
     document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('blur', away);
+    window.addEventListener('pointerdown', restore, true);
+    window.addEventListener('keydown', restore, true);
     return () => {
       document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('blur', away);
+      window.removeEventListener('pointerdown', restore, true);
+      window.removeEventListener('keydown', restore, true);
+      kb?.unlock?.();
       if (document.fullscreenElement) { manualFs.current = true; document.exitFullscreen().catch(() => {}); }
     };
   }, [presenterMode]);
@@ -194,7 +233,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   return createPortal(
     <div ref={ref} className={'slideshow' + (idle ? ' idle' : '') + (laser ? ' laser-on' : '')}>
       {ready ? (
-        <Player ref={player} deck={deck} startIndex={startIdx} onExit={onExit} onState={setState} />
+        <ShowGuard start={startIdx} total={deck.slides.length} safe={(st) => <SafeShow ref={player} deck={deck} startIndex={st} onExit={onExit} onState={setState} />}>{(st, k, track) => <Player key={k} ref={player} deck={deck} startIndex={st} onExit={onExit} onIndex={track} onState={setState} />}</ShowGuard>
       ) : <div className="ss-loading"><div className="spinner" /></div>}
       <div className="player-controls glass" onClick={(e) => e.stopPropagation()}>
         <button title="Previous (←)" onClick={prev}><ChevronLeft size={18} /></button>
@@ -261,7 +300,7 @@ function PresenterView({ deck, start, playerRef, state, setState, onAction, onNe
         <div className="pv-current">
           <div className="pv-label">Current — Slide {idx + 1} of {deck.slides.length}{buildsLeft > 0 ? ` · ${buildsLeft} build${buildsLeft > 1 ? 's' : ''} remaining` : ''}</div>
           <div className="pv-stage" onClick={onNext}>
-            <Player ref={playerRef} deck={deck} startIndex={start} interactive={false} pointer onAction={onAction} onState={setState} sounds={false} />
+            <ShowGuard start={start} total={deck.slides.length} safe={(st) => <SafeShow ref={playerRef} deck={deck} startIndex={st} onState={setState} keys={false} />}>{(st, k, track) => <Player key={k} ref={playerRef} deck={deck} startIndex={st} interactive={false} pointer onAction={onAction} onIndex={track} onState={setState} sounds={false} />}</ShowGuard>
           </div>
         </div>
         <div className="pv-side">

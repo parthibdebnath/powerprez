@@ -6,6 +6,12 @@ import './styles/render.css';
 import { useLocation, parseRoute } from './router';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 
+// Test hooks (window.__pp…) in production builds: open any page with ?qa. Remembered for the tab,
+// since the app's own navigation drops the query string.
+if (new URLSearchParams(location.search).has('qa')) sessionStorage.setItem('pp-qa', '1');
+
+declare const __BUILD_ID__: string;
+
 const App = lazy(() => import('./App'));
 const TestPage = lazy(() => import('./TestPage'));
 
@@ -27,7 +33,7 @@ function Root() {
 
 // Offline support (production only; dev uses Vite's HMR server).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {}); });
+  window.addEventListener('load', () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js?b=${__BUILD_ID__}`).catch(() => {}); });
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);

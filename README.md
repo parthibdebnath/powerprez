@@ -37,6 +37,8 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - presenter view, showing current and next slide, notes, a timer and a separate audience window
   - laser pointer, black or white screen, and a slide grid
   - auto-advance and loop
+  - built to keep going: if one object fails to draw it's left out; if the show itself fails it picks up again on the same slide, skipping a slide that keeps failing, and as a last resort carries on in a plain safe mode (finished slides, no animation)
+  - shared links download every picture, sound and video before the show starts (retrying failures), so a flaky network can't leave a slide incomplete; the whole app is stored for offline use when first visited
 - **Cloud library.** Sign in with a library name and password, and every change autosaves online a moment after you make it. Sign in on another computer to pick up where you left off. See [docs/CLOUD.md](docs/CLOUD.md).
   - End-to-end encrypted: presentations and media are encrypted in the browser with your password, so the server only stores ciphertext.
   - Works offline: changes wait on this computer and upload when you reconnect. Edits made at the same time on two computers ask which version to keep, or keep both.
@@ -107,6 +109,14 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
 | `glass.mjs [outdir] [throttle]` | Liquid glass lens: shows what's beneath, selection, presets, frame times dragging it and presenting it |
 | `glass-live.mjs [outdir] [throttle]` | Liquid glass while presenting: builds and loops under the lens, a lens sweeping on a Move path, a Morph under a growing lens; frame times |
+| `torture-deck.mjs <mediaDir> <out.pprez>` | Builds the torture deck: every transition and direction, every build effect, Morph chains through in-between slides, glass, sounds, video, GIF, groups, auto-advance, hidden slides and both sample decks |
+| `marathon.mjs <deck.pprez> <outdir> [base] [phases]` | Presentation-day run on the production build (`vite preview`): forward, again, backward, 4x CPU, key mashing, mid-transition freezes / resizes / network loss / hidden tab, five screen sizes, memory over repeated runs. Every finished slide must look identical every time |
+| `presenter-sync.mjs <deck.pprez>` | Presenter view drives the audience window through a whole deck: same slide and build step after every click, after a burst of fast clicks and after reloading the audience window |
+| `firefox-run.mjs <deck.pprez> <chromeShots>` | The torture deck in Firefox: every click, no errors, and each finished slide compared with Chrome's |
+| `fullscreen.mjs` | Only Esc ends the show: switching tabs or full screen ending by itself keeps it running, and the next key or click returns to full screen |
+| `recover.mjs` | The show recovers from failures (resumes the slide, skips a slide that keeps failing, safe mode) and keeps the screen awake |
+| `offline-cold.mjs` | The whole app is stored on the first visit: editor, slideshow and shared-link viewer open offline |
+| `flaky-share.mjs <deck.pprez>` | A shared link on a failing network: every download fails at first, then the network drops; every picture and video must still show on every slide |
 | `glass-shift.mjs` | A liquid-glass lens shows what lies beneath it in the same place at different screen sizes and pixel densities (editor and slideshow) |
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
 | `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes (glass ones too), typing, font changes, anchoring |

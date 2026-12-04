@@ -16,6 +16,8 @@ import { isLetters, runLetters } from '../engine/letters';
 import { InteractionController, revealTargets } from '../engine/interactions';
 import { resolveColor } from '../model/util';
 
+import { QA } from './qa';
+
 // ============================================================================
 // Slideshow player.
 //
@@ -44,6 +46,8 @@ export interface PlayerControl {
 }
 
 interface Props {
+  /** Called on every render with the slide being shown (or about to be): lets ShowGuard resume there. */
+  onIndex?: (index: number) => void;
   deck: Deck;
   startIndex?: number;
   onExit?: () => void;
@@ -89,7 +93,7 @@ function whenIdle(fn: () => void): () => void {
   return () => { cancelAnimationFrame(raf); if (h && w.cancelIdleCallback) w.cancelIdleCallback(h); if (t) clearTimeout(t); };
 }
 
-export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, interactive = true, pointer, onAction, children, instant, className, sounds = true }, ref) {
+export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, onIndex, interactive = true, pointer, onAction, children, instant, className, sounds = true }, ref) {
   const W = deck.width, H = deck.height, theme = deck.theme;
   const usePointer = pointer ?? interactive;
   const N = deck.slides.length;
@@ -108,7 +112,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const initHidden = useMemo(() => new Map(deck.slides.map((s) => [s.id, withIx(s.id, stateAfter(s, stepsBySlide.get(s.id) || [], 0).hidden)])), [deck.slides, stepsBySlide, withIx]);
 
   // `cur` is a deck index (skipped slides can be visited through links); N = ended.
-  const [cur, setCur] = useState(() => (order.length ? (order.includes(startIndex) ? startIndex : order[0]) : N));
+  const [cur, setCur] = useState(() => (order.length ? (order.includes(startIndex) ? startIndex : order.find((i) => i > startIndex) ?? order[0]) : N));
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState<{ step: number; key: number } | null>(null);
   const [trans, setTrans] = useState<TransitionRun | null>(null);
@@ -117,6 +121,10 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const ended = cur >= N || !order.length;
 
   const slideIdx = ended ? (order[order.length - 1] ?? 0) : cur;
+  onIndex?.(slideIdx);
+  // Test hook (dev, or ?qa): window.__ppFailAt = slide index (or 'all') makes the player fail there,
+  // to check that the show recovers (ShowGuard).
+  if (import.meta.env.DEV || QA) { const f = (window as unknown as { __ppFailAt?: number | 'all' }).__ppFailAt; if (f === 'all' || (f === slideIdx && !ended)) throw new Error(`test failure on slide ${slideIdx + 1}`); }
   const slide: Slide | undefined = deck.slides[slideIdx];
   const slideRef = useRef(slide);
   slideRef.current = slide;
@@ -643,6 +651,10 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   stateRef.current = stateObj;
   useImperativeHandle(ref, () => ({ next, prev, goto, getState: () => stateRef.current, setScreen, act: (a) => actRef.current(a) }), [next, prev, goto]);
   useEffect(() => { onState?.(stateObj); }, [slideIdx, step, ended, screen, steps.length]); // eslint-disable-line
+  // Test hook (dev, or ?qa): where the show is and whether anything is still in motion.
+  useEffect(() => {
+    if (import.meta.env.DEV || QA) (window as unknown as { __ppPlayer?: unknown }).__ppPlayer = { ...stateObj, busy: !!(trans || playing) };
+  });
 
   // Ambient loops stop when their slide is left or their build is stepped back over.
   useEffect(() => {
@@ -661,7 +673,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     // The first slide's transition sound plays as the show starts.
     const first = deck.slides[startIndex];
     if (first) b.play(first.transition.sound, first.id, 0);
-    if (import.meta.env.DEV || new URLSearchParams(location.search).has('qa')) (window as unknown as { __ppSounds?: SoundBoard }).__ppSounds = b;
+    if (import.meta.env.DEV || QA) (window as unknown as { __ppSounds?: SoundBoard }).__ppSounds = b;
     return () => { b.dispose(); if (board.current === b) board.current = null; };
   }, [sounds, instant]); // eslint-disable-line
   // Leaving a slide cancels its clips that haven't started and stops its loops.

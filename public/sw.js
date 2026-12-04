@@ -6,10 +6,42 @@ const CACHE = 'powerprez-v1';
 // Scope path: '/' at the domain root, '/powerprez/' on GitHub Pages.
 const BASE = new URL(self.registration.scope).pathname;
 
-self.addEventListener('install', () => self.skipWaiting());
+// The whole app (every JS/CSS file, listed by the build in precache.json) is stored on install,
+// so screens never opened on this device (the slideshow, presenter view, a shared link) still
+// open with no network. Fonts are stored as they're used.
+async function precache() {
+  try {
+    const res = await fetch(BASE + 'precache.json', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const files = await res.json();
+    const cache = await caches.open(CACHE);
+    await Promise.all(files.map(async (f) => {
+      const url = BASE + f;
+      if (await cache.match(url)) return;
+      try { const r = await fetch(url); if (r.ok) await cache.put(url, r); } catch { /* next visit */ }
+    }));
+    return new Set(files.map((f) => BASE + f));
+  } catch { return null; }
+}
+let current = null;
+self.addEventListener('install', (e) => {
+  e.waitUntil((async () => { current = await precache(); await self.skipWaiting(); })());
+});
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+    // Drop code from older versions once it's two weeks old. Not sooner: a tab still open on an
+    // older version (mid-presentation, say) may yet load a screen from it. Fonts stay.
+    if (current) {
+      const cache = await caches.open(CACHE);
+      for (const req of await cache.keys()) {
+        const p = new URL(req.url).pathname;
+        if (!/\.(js|css)$/.test(p) || !p.startsWith(BASE + 'assets/') || current.has(p)) continue;
+        const res = await cache.match(req);
+        const at = Date.parse(res?.headers.get('date') || '');
+        if (!at || Date.now() - at > 14 * 864e5) await cache.delete(req);
+      }
+    }
     await self.clients.claim();
   })());
 });

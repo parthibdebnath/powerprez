@@ -8,15 +8,20 @@ import { deckToBlob, downloadBlob } from '../io/file';
 import { toast } from '../store/editor';
 
 import { loadPublic } from './loadPublic';
+import { ShowGuard } from '../present/ShowGuard';
+import { SafeShow } from '../present/SafeShow';
+import { useWakeLock } from '../present/wakeLock';
 
 /** Public, read-only viewer for shared links. Inline player + full-screen play. */
 export function PublicViewer({ id }: { id: string }) {
   const [deck, setDeck] = useState<Deck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<null | { presenter: boolean }>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  useWakeLock(); // a shared link is usually opened to present it
 
   useEffect(() => {
-    loadPublic(id).then((d) => { setDeck(d); document.title = d.title; }).catch((e) => setError((e as Error).message));
+    loadPublic(id, (done, total) => setProgress({ done, total })).then((d) => { setDeck(d); document.title = d.title; }).catch((e) => setError((e as Error).message));
   }, [id]);
 
   const download = async () => {
@@ -38,7 +43,7 @@ export function PublicViewer({ id }: { id: string }) {
   };
 
   if (error) return <div className="center-fill col"><img src={`${import.meta.env.BASE_URL}icon.svg`} width={56} height={56} alt="" /><div className="empty-title">{error}</div></div>;
-  if (!deck) return <div className="center-fill"><div className="spinner" /></div>;
+  if (!deck) return <div className="center-fill col"><div className="spinner" />{progress && progress.total > 1 && <div className="pub-hint">Getting the presentation ready… {progress.done} of {progress.total} files</div>}</div>;
 
   return (
     <div className="public">
@@ -52,7 +57,7 @@ export function PublicViewer({ id }: { id: string }) {
       </header>
       <main className="pub-stage">
         <div className="pub-frame">
-          <Player deck={deck} startIndex={0} interactive={!playing} />
+          <ShowGuard start={0} total={deck.slides.length} safe={(st) => <SafeShow deck={deck} startIndex={st} />}>{(st, k, track) => <Player key={k} deck={deck} startIndex={st} interactive={!playing} onIndex={track} />}</ShowGuard>
           <button className="pub-fs" title="Full screen" onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); setPlaying({ presenter: false }); }}><Maximize size={16} /></button>
         </div>
         <div className="pub-hint">Click the slide or press → to advance · {deck.slides.filter((s) => !s.hidden).length} slides</div>

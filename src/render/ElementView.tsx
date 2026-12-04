@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { Component, createContext, memo, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { isAnimated, stillUrl } from './animatedImages';
 import type {
   Slide, SlideElement, Theme, ShapeElement, TextElement, ImageElement, LineElement, TableElement, MediaElement, GroupElement, Fill, ArrowHead,
@@ -366,7 +366,19 @@ export const ElementView = memo(function ElementView(p: ElementViewProps & { hid
   return (
     <div className="el" data-el={mirror ? undefined : el.id} data-mirror={mirror ? el.id : undefined} data-act={!mirror && p.mode === 'present' && (el.link || el.interactions?.some((i) => i.trigger === 'click')) ? '' : undefined}
       style={{ ...elementBoxStyle(el), ...(hidden ? { visibility: 'hidden' } : null), ...p.style }}>
-      <ElementContent {...p} />
+      <ElementGuard el={el}><ElementContent {...p} /></ElementGuard>
     </div>
   );
 });
+
+/** One object that fails to draw is left out instead of taking the slide (or the slideshow) down
+ *  with it. It's tried again as soon as the object changes. */
+class ElementGuard extends Component<{ el: SlideElement; children: ReactNode }, { error: boolean; failedEl: SlideElement | null }> {
+  state = { error: false, failedEl: null as SlideElement | null };
+  static getDerivedStateFromError() { return { error: true }; }
+  static getDerivedStateFromProps(p: { el: SlideElement }, s: { error: boolean; failedEl: SlideElement | null }) {
+    return s.error && s.failedEl && s.failedEl !== p.el ? { error: false, failedEl: null } : null;
+  }
+  componentDidCatch(error: Error) { console.error(`[object ${this.props.el.id}]`, error); this.setState({ failedEl: this.props.el }); }
+  render() { return this.state.error ? null : this.props.children; }
+}
