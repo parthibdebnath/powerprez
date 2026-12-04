@@ -107,6 +107,29 @@ interface BaseElement {
   interactions?: Interaction[];
   /** Placeholder role from a layout — lets layouts re-flow content. */
   placeholder?: 'title' | 'subtitle' | 'body' | 'number' | 'media';
+  /** Text boxes and shapes: an answer field the presenter types into during the show. */
+  input?: InputField | null;
+}
+
+/**
+ * A named value that text can show and calculate with: {{ price }}, {{ pctoff(guess, price) | 0.0% }}.
+ * A value with an input field is entered during the show (its `value` is only a preview while
+ * editing); one without is a fixed value of the deck.
+ */
+export interface Variable {
+  id: ID;
+  name: string;
+  /** Fixed value, or the preview shown while editing for one that's entered during the show. */
+  value: string;
+}
+
+/** Makes a text box or shape an answer field: during the show, click it (or just start typing) to fill it in. */
+export interface InputField {
+  /** The Variable it fills. */
+  varId: ID;
+  kind: 'number' | 'text';
+  /** How an entered number is shown in the field (e.g. "$#,##0.00"); empty = as typed. */
+  format?: string;
 }
 
 /**
@@ -436,6 +459,8 @@ export interface Deck {
   slides: Slide[];
   assets: Record<ID, Asset>;
   settings: DeckSettings;
+  /** Named values for live text (see Variable). */
+  variables?: Variable[];
   createdAt: number;
   updatedAt: number;
 }

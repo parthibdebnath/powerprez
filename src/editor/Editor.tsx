@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useEditor, currentSlide, updateSlide } from '../store/editor';
 import { useUI } from '../store/ui';
 import { MenuBar } from './MenuBar';
@@ -12,6 +12,7 @@ import { saveDoc } from '../io/db';
 import { debounce } from '../model/util';
 import { Player } from '../present/Player';
 import { Slideshow } from '../present/Slideshow';
+import { LiveProvider } from '../render/live';
 import { ShareSheet } from './ShareSheet';
 import { PrintView } from './PrintView';
 import { ShortcutsSheet } from './ShortcutsSheet';
@@ -98,7 +99,7 @@ function PreviewOverlay() {
   if (!rect) return null;
   return (
     <div className="preview-overlay" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onClick={() => setRun(0)}>
-      <Player key={run} ref={ref as never} deck={mini} interactive={false} startIndex={0} />
+      <Player key={run} ref={ref as never} deck={mini} interactive={false} startIndex={0} preview />
     </div>
   );
 }
@@ -134,6 +135,7 @@ export function Editor() {
   }, []);
 
   return (
+    <EditorLive>
     <div className="editor">
       <MenuBar />
       <Toolbar />
@@ -152,5 +154,14 @@ export function Editor() {
       {find && <FindSheet onClose={() => useUI.setState({ find: false })} />}
       {shortcuts && <ShortcutsSheet onClose={() => useUI.setState({ shortcuts: false })} />}
     </div>
+    </EditorLive>
   );
+}
+
+/** Live values show their previews everywhere in the editor. */
+function EditorLive({ children }: { children: ReactNode }) {
+  const slides = useEditor((s) => s.deck?.slides);
+  const variables = useEditor((s) => s.deck?.variables);
+  const deck = useMemo(() => ({ slides: slides || [], variables }), [slides, variables]);
+  return <LiveProvider deck={deck} show={false}>{children}</LiveProvider>;
 }

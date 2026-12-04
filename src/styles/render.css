@@ -78,3 +78,13 @@
 .player-screen.white { background: #fff; }
 /* Liquid glass: refraction/frost filters pause while the editor is dragging or resizing (low-end PCs) */
 .pp-gesture .glass-filtered { filter: none !important; }
+
+/* ---------- Live values ---------- */
+.lv-err { color: #ff453a; font-size: 0.45em; font-weight: 600; letter-spacing: 0; vertical-align: middle; background: rgba(255,69,58,.12); border-radius: 0.3em; padding: 0.1em 0.35em; }
+.live-input { display: block; font: inherit; appearance: none; -webkit-appearance: none; }
+.live-input::placeholder { color: currentColor; opacity: .35; }
+.live-input::selection { background: rgba(10,132,255,.35); }
+.live-input.bad { animation: lv-shake .36s cubic-bezier(.36,.07,.19,.97); color: #ff453a !important; }
+@keyframes lv-shake { 10%, 90% { transform: translateX(-3px); } 20%, 80% { transform: translateX(6px); } 30%, 50%, 70% { transform: translateX(-10px); } 40%, 60% { transform: translateX(10px); } }
+.player-live .live-field:not(.editing):hover { box-shadow: inset 0 0 0 3px rgba(10,132,255,.45); border-radius: 6px; }
+.live-field.editing { box-shadow: inset 0 -4px 0 rgba(10,132,255,.75); }

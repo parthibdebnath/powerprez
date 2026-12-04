@@ -15,6 +15,7 @@ import { SlideBackground, slideBackground, themeVars } from '../render/SlideView
 import { dashArray, linearEndpoints } from '../render/fill';
 import { lerp, clamp, mixColor, resolveColor, parseColor, aabb, type Box } from '../model/util';
 import { ownTextBlock } from '../render/ownText';
+import { LiveCtx, shownElement, type LiveScope } from '../render/live';
 
 // ============================================================================
 // Morph transition.
@@ -882,8 +883,30 @@ export const CATCH_UP_MS = 150;
 
 const resolveRoot = (r: MorphStageProps['fromRoot']) => (typeof r === 'function' ? r() : r ?? null);
 
+/** A slide with its filled-in answer fields showing their answers. */
+function withAnswers(s: Slide, live: LiveScope | null): Slide {
+  if (!live?.show || !live.inputs.size) return s;
+  let changed = false;
+  const map = (els: SlideElement[]): SlideElement[] => {
+    const out = els.map((e) => {
+      if (e.type === 'group') { const c = map(e.children); return c === e.children ? e : { ...e, children: c }; }
+      return shownElement(e, live);
+    });
+    if (out.every((x, i) => x === els[i])) return els;
+    changed = true;
+    return out;
+  };
+  const els = map(s.elements);
+  return changed ? { ...s, elements: els } : s;
+}
+
 export function MorphStage(props: MorphStageProps) {
-  const { from, to, theme, width, height, duration, mode, onDone } = props;
+  const live = useContext(LiveCtx);
+  const from = useMemo(() => withAnswers(props.from, live), [props.from, live]);
+  const to = useMemo(() => withAnswers(props.to, live), [props.to, live]);
+  // the copies drawn here are only pictures: answer fields can't be typed into
+  const liveCopy = useMemo(() => (live ? { ...live, canEdit: false } : null), [live]);
+  const { theme, width, height, duration, mode, onDone } = props;
   const fns = useRef(new Set<FrameFn>());
   const [plan, setPlan] = useState<Item[] | null>(null);
   const ctx = useMemo(() => ({ add(fn: FrameFn) { fns.current.add(fn); return () => { fns.current.delete(fn); }; } }), []);
@@ -954,6 +977,7 @@ export function MorphStage(props: MorphStageProps) {
   }
 
   return (
+    <LiveCtx.Provider value={liveCopy}>
     <SidesCtx.Provider value={sides}>
     <FrameCtx.Provider value={ctx}>
       <div className="slide morph-stage" style={{ position: 'absolute', left: 0, top: 0, width, height, ...themeVars(theme) }}>
@@ -962,5 +986,6 @@ export function MorphStage(props: MorphStageProps) {
       </div>
     </FrameCtx.Provider>
     </SidesCtx.Provider>
+    </LiveCtx.Provider>
   );
 }

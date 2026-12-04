@@ -11,6 +11,10 @@ import { appUrl } from '../router';
 import { ShowGuard } from './ShowGuard';
 import { SafeShow } from './SafeShow';
 import { useWakeLock } from './wakeLock';
+import { live } from '../engine/live';
+import { answering, swallowAnswerClick } from '../render/AnswerField';
+import { LiveAnswers } from './LiveAnswers';
+import { LiveProvider } from '../render/live';
 
 export type ChannelMsg =
   | { type: 'cmd'; cmd: 'next' | 'prev' }
@@ -18,6 +22,7 @@ export type ChannelMsg =
   | { type: 'screen'; screen: PlayerState['screen'] }
   | { type: 'act'; action: PlayerAction }
   | { type: 'ready' }
+  | { type: 'vars'; values: Record<string, string> }
   | { type: 'state'; state: PlayerState }
   | { type: 'end' };
 
@@ -108,6 +113,13 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   const manualFs = useRef(false);
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
+  // Answers typed during the show: a show started from its first slide begins afresh; one
+  // started further on keeps what was entered (an accidental Esc, a reload, a crash).
+  useState(() => {
+    const first = deck.slides.findIndex((x) => !x.hidden);
+    live.open(deck.id, { fresh: start <= Math.max(0, first) });
+    return 0;
+  });
   const toggleFs = () => { manualFs.current = true; if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); };
 
   useEffect(() => {
@@ -149,7 +161,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       if (!manualFs.current && !presenterMode) {
         // Without the Esc lock, a full-screen exit while the window is in front is taken as Esc
         // (the browser swallows that key); one while it's hidden or just lost focus is not.
-        const accidental = wasLocked || document.visibilityState === 'hidden' || !document.hasFocus() || performance.now() - lastAway < 1500;
+        const accidental = wasLocked || answering() || document.visibilityState === 'hidden' || !document.hasFocus() || performance.now() - lastAway < 1500;
         if (accidental) wantFs = true;
         else onExitRef.current();
       }
@@ -179,13 +191,18 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
     chan.current = bc;
     bc.onmessage = (e: MessageEvent<ChannelMsg>) => {
       const m = e.data;
-      if (m.type === 'ready') { const s = player.current?.getState(); if (s) bc.postMessage({ type: 'goto', index: s.index, step: s.step } satisfies ChannelMsg); }
+      if (m.type === 'ready') {
+        bc.postMessage({ type: 'vars', values: live.all() } satisfies ChannelMsg);
+        const s = player.current?.getState(); if (s) bc.postMessage({ type: 'goto', index: s.index, step: s.step } satisfies ChannelMsg);
+      }
     };
+    // answers reach the audience window as they're typed
+    const unsub = live.subscribe(() => bc.postMessage({ type: 'vars', values: live.all() } satisfies ChannelMsg));
     const url = appUrl(audienceUrl || `/play/${cid}?slide=${start}`);
     const w = window.open(url, 'pp-audience', 'popup=yes,width=1280,height=760');
     if (!w) toast('Allow pop-ups to open the audience window, or press “Open Audience Window”.');
     audience.current = w;
-    return () => { bc.postMessage({ type: 'end' } satisfies ChannelMsg); bc.close(); chan.current = null; try { audience.current?.close(); } catch { /* ignore */ } };
+    return () => { unsub(); bc.postMessage({ type: 'end' } satisfies ChannelMsg); bc.close(); chan.current = null; try { audience.current?.close(); } catch { /* ignore */ } };
   }, [presenterMode]); // eslint-disable-line
 
   const send = (m: ChannelMsg) => chan.current?.postMessage(m);
@@ -196,7 +213,9 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   // Extra keys (G = grid, L = laser, F = fullscreen)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey) return;
+      if (e.metaKey || e.ctrlKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // typing an answer
       if (e.key === 'g' || e.key === 'G' || e.key === '-') { setGrid((g) => !g); e.stopImmediatePropagation(); }
       else if (e.key === 'l' || e.key === 'L') setLaser((x) => !x);
       else if (e.key === 'f' || e.key === 'F') toggleFs();
@@ -222,15 +241,18 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
 
   if (presenterMode) {
     return createPortal(
+      <LiveProvider deck={deck} show>
       <PresenterView deck={deck} start={startIdx} playerRef={player} state={state} setState={setState} onAction={(a) => send({ type: 'act', action: a })}
         onNext={next} onPrev={prev} onGoto={goto} onExit={onExit}
         onReopen={() => { const w = window.open(appUrl(audienceUrl || `/play/${cid}?slide=${state?.index ?? start}`), 'pp-audience', 'popup=yes,width=1280,height=760'); audience.current = w; }}
-        onSingle={() => { send({ type: 'end' }); setPresenterMode(false); }} />,
+        onSingle={() => { send({ type: 'end' }); setPresenterMode(false); }} />
+      </LiveProvider>,
       document.body,
     );
   }
 
   return createPortal(
+    <LiveProvider deck={deck} show>
     <div ref={ref} className={'slideshow' + (idle ? ' idle' : '') + (laser ? ' laser-on' : '')}>
       {ready ? (
         <ShowGuard start={startIdx} total={deck.slides.length} safe={(st) => <SafeShow ref={player} deck={deck} startIndex={st} onExit={onExit} onState={setState} />}>{(st, k, track) => <Player key={k} ref={player} deck={deck} startIndex={st} onExit={onExit} onIndex={track} onState={setState} />}</ShowGuard>
@@ -247,7 +269,8 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       </div>
       <Laser on={laser} />
       {grid && <SlideGrid deck={deck} current={state?.index ?? 0} onPick={goto} onClose={() => setGrid(false)} />}
-    </div>,
+    </div>
+    </LiveProvider>,
     document.body,
   );
 }
@@ -299,7 +322,7 @@ function PresenterView({ deck, start, playerRef, state, setState, onAction, onNe
       <div className="pv-main">
         <div className="pv-current">
           <div className="pv-label">Current — Slide {idx + 1} of {deck.slides.length}{buildsLeft > 0 ? ` · ${buildsLeft} build${buildsLeft > 1 ? 's' : ''} remaining` : ''}</div>
-          <div className="pv-stage" onClick={onNext}>
+          <div className="pv-stage" onClick={(e) => { if ((e.target as Element).closest('.live-field') || swallowAnswerClick()) return; onNext(); }}>
             <ShowGuard start={start} total={deck.slides.length} safe={(st) => <SafeShow ref={playerRef} deck={deck} startIndex={st} onState={setState} keys={false} />}>{(st, k, track) => <Player key={k} ref={playerRef} deck={deck} startIndex={st} interactive={false} pointer onAction={onAction} onIndex={track} onState={setState} sounds={false} />}</ShowGuard>
           </div>
         </div>
@@ -316,6 +339,7 @@ function PresenterView({ deck, start, playerRef, state, setState, onAction, onNe
             </span>
           </div>
           <div className="pv-notes" style={{ fontSize: notesSize }}>{slide?.notes || <span className="pv-empty">No notes for this slide.</span>}</div>
+          <LiveAnswers deck={deck} current={idx} />
         </div>
       </div>
       <footer className="pv-bottom">

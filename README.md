@@ -31,6 +31,11 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
 - **Branching.** Click an object to jump to any slide, skipped ones included, optionally **zooming** out of that object.
   - **Go Back** returns along the link, and branch slides can **return** automatically when they're done.
   - Presenter view mirrors all of it to the audience window.
+- **Audience answers and live values.** Ask the room, type in what they say, and let the slides do the maths. See [docs/LIVE-VALUES.md](docs/LIVE-VALUES.md).
+  - Make any text box or shape an **answer field** (Format › Text › Audience Answer). During the show, click it, press Tab, or just start typing a number; Enter keeps it, Esc undoes it.
+  - Any text can show and calculate with answers and fixed values: `{{ pctoff(guess, price) | 0.0% }}`, `{{ if(guess > price, "Too high!", "Too low!") }}`. The inspector's formula builder writes these for you, and the editor previews them with sample values.
+  - Everything updates as you type, including slides already built ahead and Morphs. The presenter view has an Answers panel and sends answers to the audience window keystroke by keystroke.
+  - Answers survive an accidental Esc, a reload or a crash (kept 12 hours); starting from the first slide begins afresh.
 - **Liquid glass.** Turn any shape into a glass lens that magnifies and bends what's behind it, with magnify, refraction, frost, tint, rim light and depth sliders, plus Magnifier, Clear, Frosted and Bubble presets. Insert › Liquid Glass Magnifier adds one ready to use. It stays live while presenting: builds and Morphs under it play inside it, and on a Move path it sweeps across the slide. See [docs/LIQUID-GLASS.md](docs/LIQUID-GLASS.md).
 - **Off-slide objects.** Objects parked partly or fully outside the slide stay visible in the editor, dimmed on the canvas around it, so you can place entrances and motion paths precisely. They're hidden while presenting. Toggle with View › Show Objects Off the Slide.
 - **Presenting.** Full-screen slideshow with:
@@ -117,6 +122,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `recover.mjs` | The show recovers from failures (resumes the slide, skips a slide that keeps failing, safe mode) and keeps the screen awake |
 | `offline-cold.mjs` | The whole app is stored on the first visit: editor, slideshow and shared-link viewer open offline |
 | `flaky-share.mjs <deck.pprez>` | A shared link on a failing network: every download fails at first, then the network drops; every picture and video must still show on every slide |
+| `live-values.mjs` | Answer fields and live values end to end: typing straight away, Enter, Esc, a bad number, clicking away, later slides and Morphs updating, restarts keeping or clearing answers, presenter view → audience window |
 | `glass-shift.mjs` | A liquid-glass lens shows what lies beneath it in the same place at different screen sizes and pixel densities (editor and slideshow) |
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
 | `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes (glass ones too), typing, font changes, anchoring |

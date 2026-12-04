@@ -8,6 +8,7 @@ import { MenuHost } from './ui/Menu';
 import { AlertHost } from './ui/Dialog';
 import { Player, type PlayerControl } from './present/Player';
 import { channelName, warmUp, type ChannelMsg } from './present/Slideshow';
+import { live } from './engine/live';
 import { migrateDeck } from './model/migrate';
 import { loadPublic } from './home/loadPublic';
 
@@ -78,6 +79,7 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
   useEffect(() => {
     (publicId ? loadPublic(id) : loadDoc(id).then((d) => (d ? migrateDeck(d) : null))).then(async (d) => {
       if (!d) return;
+      live.open(d.id);
       await warmUp(d);
       setDeck(d);
       document.title = `${d.title} — Audience`;
@@ -92,6 +94,7 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
       else if (m.type === 'goto') player.current?.goto(m.index, m.step);
       else if (m.type === 'screen') player.current?.setScreen(m.screen);
       else if (m.type === 'act') player.current?.act(m.action);
+      else if (m.type === 'vars') live.replace(m.values);
       else if (m.type === 'end') { setEnded(true); setTimeout(() => window.close(), 200); }
     };
     bc.postMessage({ type: 'ready' } satisfies ChannelMsg);
@@ -101,7 +104,7 @@ function AudienceRoute({ id, slide, publicId }: { id: string; slide: number; pub
   if (!deck) return <div className="center-fill dark"><div className="spinner" /></div>;
   return (
     <div className="audience" onClick={() => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => setNeedsFs(false)).catch(() => {}); }}>
-      <ShowGuard start={slide} total={deck.slides.length} safe={(st) => <SafeShow ref={player} deck={deck} startIndex={st} keys={false} />}>{(st, k, track) => <Player key={k} ref={player} deck={deck} startIndex={st} interactive={false} onIndex={track} />}</ShowGuard>
+      <ShowGuard start={slide} total={deck.slides.length} safe={(st) => <SafeShow ref={player} deck={deck} startIndex={st} keys={false} answers={false} />}>{(st, k, track) => <Player key={k} ref={player} deck={deck} startIndex={st} interactive={false} onIndex={track} />}</ShowGuard>
       {needsFs && !document.fullscreenElement && <div className="aud-hint">Move this window to the projector, then click to go full screen</div>}
     </div>
   );

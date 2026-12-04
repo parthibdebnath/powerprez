@@ -2,6 +2,9 @@ import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type Ref }
 import type { TextBody, Theme } from '../model/types';
 import { useFontEpoch } from './fontLoad';
 import { resolveColor, resolveFont } from '../model/util';
+import { useLiveHtml } from './live';
+
+const s0 = (a: string) => (a === 'center' ? 'center' : a === 'right' ? 'flex-end' : 'flex-start');
 
 export function textBoxStyle(body: TextBody, w: number, h: number, inset?: [number, number, number, number]): CSSProperties {
   const [it, ir, ib, il] = inset || [0, 0, 0, 0];
@@ -49,13 +52,16 @@ interface Props {
   inset?: [number, number, number, number];
   contentRef?: Ref<HTMLDivElement>;
   textShadow?: string;
+  /** Text that can change during the show (an answer field): keep its alignment whatever its length. */
+  live?: boolean;
 }
 
-export const TextView = memo(function TextView({ body, theme, w, h, inset, contentRef, textShadow }: Props) {
+export const TextView = memo(function TextView({ body, theme, w, h, inset, contentRef, textShadow, live }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
   const shrink = body.autofit === 'shrink';
   const fontEpoch = useFontEpoch();
+  const html = useLiveHtml(body.html);
 
   useLayoutEffect(() => {
     if (!shrink) { if (fit !== 1) setFit(1); return; }
@@ -78,7 +84,7 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
     }
     el.style.zoom = s === 1 ? '' : String(s); // keep in sync with what React renders
     if (Math.abs(s - fit) > 0.005) setFit(s);
-  }, [shrink, body.html, body.style, body.padding, w, h, inset, shrink && fontEpoch]); // eslint-disable-line
+  }, [shrink, html, body.style, body.padding, w, h, inset, shrink && fontEpoch]); // eslint-disable-line
 
   const style = textContentStyle(body, theme);
   if (fit !== 1) {
@@ -86,9 +92,16 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
   }
   if (textShadow) style.textShadow = textShadow;
 
+  const boxStyle = textBoxStyle(body, w, h, inset);
+  const changing = live || html !== body.html;
+  // A box sized tightly around its text while editing: a live value that comes out longer or
+  // shorter than the preview stays centred (or right-aligned) instead of hanging off the left.
+  if (changing && body.autofit === 'hug') boxStyle.alignItems = s0(body.style.align);
   return (
-    <div className="tb-box" style={textBoxStyle(body, w, h, inset)}>
+    <div className="tb-box" style={boxStyle}>
       <div
+        // a new value is a fresh node, so a typing or letter build still holding the old one can't put stale text back
+        key={changing ? html : undefined}
         ref={(n) => {
           (ref as { current: HTMLDivElement | null }).current = n;
           if (typeof contentRef === 'function') contentRef(n);
@@ -96,7 +109,7 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
         }}
         className="tb"
         style={style}
-        dangerouslySetInnerHTML={{ __html: body.html }}
+        dangerouslySetInnerHTML={{ __html: html }}
       />
     </div>
   );

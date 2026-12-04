@@ -10,6 +10,8 @@ import { TextView } from './TextView';
 import { ChartView } from './ChartView';
 import { useAssetUrl } from './useAsset';
 import { GlassView } from './Glass';
+import { LiveCtx, useLiveHtml, useShownElement } from './live';
+import { AnswerField } from './AnswerField';
 
 export type RenderMode = 'edit' | 'thumb' | 'present';
 
@@ -93,7 +95,7 @@ const ShapeView = memo(function ShapeView({ el, theme, hideText }: { el: ShapeEl
   if (el.glass) return (
     <>
       <GlassView el={el} d={d} theme={theme} evenodd={EVENODD.has(el.shape)} />
-      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} /></FlipFix>}
+      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} live={!!el.input} /></FlipFix>}
     </>
   );
   return (
@@ -111,7 +113,7 @@ const ShapeView = memo(function ShapeView({ el, theme, hideText }: { el: ShapeEl
           strokeLinejoin="round"
         />
       </svg>
-      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} /></FlipFix>}
+      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} live={!!el.input} /></FlipFix>}
     </>
   );
 });
@@ -127,7 +129,7 @@ const TextBoxView = memo(function TextBoxView({ el, theme, hideText }: { el: Tex
   return (
     <>
       {hasBg && <div style={{ position: 'absolute', inset: 0, ...fillCss(el.fill, theme), ...strokeCss(el.stroke, theme), boxShadow: shadowBox(el.shadow, theme) }} />}
-      {!hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} textShadow={!hasBg ? shadowText(el.shadow, theme) : undefined} /></FlipFix>}
+      {!hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} textShadow={!hasBg ? shadowText(el.shadow, theme) : undefined} live={!!el.input} /></FlipFix>}
     </>
   );
 });
@@ -278,7 +280,7 @@ export const TableView = memo(function TableView({ el, theme, hideCell }: { el: 
                   textAlign: cell.align || 'left', verticalAlign: cell.vAlign === 'top' ? 'top' : cell.vAlign === 'bottom' ? 'bottom' : 'middle',
                   overflow: 'hidden', lineHeight: 1.25, overflowWrap: 'break-word',
                 }}>
-                  <div className="tb" style={{ visibility: hideCell === `${r}:${c}` ? 'hidden' : undefined, whiteSpace: 'pre-wrap' }} dangerouslySetInnerHTML={{ __html: cell.html }} />
+                  <CellText html={cell.html} hidden={hideCell === `${r}:${c}`} />
                 </td>
               );
             })}
@@ -288,6 +290,11 @@ export const TableView = memo(function TableView({ el, theme, hideCell }: { el: 
     </table>
   );
 });
+
+function CellText({ html, hidden }: { html: string; hidden: boolean }) {
+  const shown = useLiveHtml(html);
+  return <div className="tb" style={{ visibility: hidden ? 'hidden' : undefined, whiteSpace: 'pre-wrap' }} dangerouslySetInnerHTML={{ __html: shown }} />;
+}
 
 // ---------------- Media ----------------
 
@@ -342,9 +349,17 @@ const GroupView = memo(function GroupView({ el, theme, mode }: { el: GroupElemen
 
 // ---------------- Dispatcher ----------------
 
-export function ElementContent({ el, theme, mode, hideText: hideProp }: ElementViewProps): ReactNode {
+export function ElementContent({ el: given, theme, mode, hideText: hideProp }: ElementViewProps): ReactNode {
   const editing = useContext(EditingTextCtx);
-  const hideText = hideProp || editing === el.id;
+  const liveCtx = useContext(LiveCtx);
+  const mirror = useContext(MirrorCtx);
+  const el = useShownElement(given);
+  const hideText = hideProp || editing === given.id;
+  // an answer field on the presenter's own screen: can be typed into
+  if (mode === 'present' && !mirror && liveCtx?.show && liveCtx.canEdit && given.input && (el.type === 'text' || el.type === 'shape') && el.text) {
+    const e = el;
+    return <AnswerField el={e} promptHtml={(given as TextElement).text?.html ?? ''} theme={theme}>{(typing) => (e.type === 'text' ? <TextBoxView el={e} theme={theme} hideText={hideText || typing} /> : <ShapeView el={e} theme={theme} hideText={hideText || typing} />)}</AnswerField>;
+  }
   switch (el.type) {
     case 'shape': return <ShapeView el={el} theme={theme} hideText={hideText} />;
     case 'text': return <TextBoxView el={el} theme={theme} hideText={hideText} />;

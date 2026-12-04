@@ -9,6 +9,7 @@ import { SlideThumb } from '../render/SlideView';
 import { makeSlide } from '../model/defaults';
 import * as C from '../editor/commands';
 import { resolveFont } from '../model/util';
+import { LiveValuesSection } from './LivePanel';
 
 const COLOR_KEYS: { k: ThemeColorKey; l: string }[] = [
   { k: 'bg', l: 'Background' }, { k: 'bg2', l: 'Background 2' }, { k: 'text', l: 'Text' }, { k: 'text2', l: 'Text 2' },
@@ -29,6 +30,7 @@ export function DocumentPanel() {
           <Segmented<string> value={deck.width / deck.height > 1.5 ? '16:9' : '4:3'} options={[{ value: '16:9', label: '16:9 Wide' }, { value: '4:3', label: '4:3' }]} onChange={(v) => C.setSlideSize(v as '16:9')} />
         </Row>
       </Section>
+      <LiveValuesSection />
       <Section title="Theme">
         <div className="theme-grid">
           {previews.map(({ t, s }) => (

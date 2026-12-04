@@ -72,7 +72,8 @@ export function typingSchedule(text: string, a: Build, seed = a.id): number[] {
 export function typingDuration(a: Build, el: SlideElement | undefined): number {
   const html = textHtml(el);
   if (!html) return a.duration;
-  const text = plainText(html);
+  // a live value's length isn't known ahead: count it as a typical short number
+  const text = plainText(html.replace(/\{\{[\s\S]*?\}\}/g, '00000'));
   if (!text) return a.duration;
   const s = typingSchedule(text, a);
   return Math.round(s[s.length - 1] + 1000 / typingOpts(a).speed);

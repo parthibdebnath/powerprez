@@ -4,14 +4,16 @@ import { SlideView } from '../render/SlideView';
 import { buildSteps, stateAfter } from '../engine/animations';
 import type { PlayerControl, PlayerState } from './Player';
 import { QA } from './qa';
+import { LiveProvider } from '../render/live';
+import { swallowAnswerClick } from '../render/AnswerField';
 
 // Last-resort slideshow, used only if the normal player keeps failing: every visible slide,
 // finished (all builds done), with no transitions or animation. → / ← / click / Space step through,
 // and the presenter view and on-screen controls still drive it.
 
-interface Props { deck: Deck; startIndex: number; onExit?: () => void; onState?: (s: PlayerState) => void; keys?: boolean }
+interface Props { deck: Deck; startIndex: number; onExit?: () => void; onState?: (s: PlayerState) => void; keys?: boolean; /** Answer fields can be typed into (false for the audience window). */ answers?: boolean }
 
-export const SafeShow = forwardRef<PlayerControl, Props>(function SafeShow({ deck, startIndex, onExit, onState, keys = true }, ref) {
+export const SafeShow = forwardRef<PlayerControl, Props>(function SafeShow({ deck, startIndex, onExit, onState, keys = true, answers = true }, ref) {
   const order = useMemo(() => deck.slides.map((s, i) => (s.hidden ? -1 : i)).filter((i) => i >= 0), [deck.slides]);
   const [pos, setPos] = useState(() => Math.max(0, order.findIndex((i) => i >= startIndex)));
   const [screen, setScreen] = useState<PlayerState['screen']>('none');
@@ -35,6 +37,8 @@ export const SafeShow = forwardRef<PlayerControl, Props>(function SafeShow({ dec
   useEffect(() => {
     if (!keys) return;
     const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.defaultPrevented || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable))) return;
       if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n'].includes(e.key)) { e.preventDefault(); if (ended) onExit?.(); else next(); }
       else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p'].includes(e.key)) { e.preventDefault(); prev(); }
       else if (e.key === 'Home') setPos(0);
@@ -56,12 +60,14 @@ export const SafeShow = forwardRef<PlayerControl, Props>(function SafeShow({ dec
     return () => ro.disconnect();
   }, [deck.width, deck.height]);
   return (
-    <div ref={box} className="player safe-show" style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }} onClick={() => (ended ? onExit?.() : next())}>
+    <div ref={box} className="player safe-show" style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }} onClick={(e) => { if ((e.target as Element).closest('.live-field') || swallowAnswerClick()) return; if (ended) onExit?.(); else next(); }}>
+      <LiveProvider deck={deck} show canEdit={answers}>
       {slide && !ended && (
         <div style={{ position: 'absolute', left: '50%', top: '50%', width: deck.width, height: deck.height, transform: `translate(-50%, -50%) scale(${scale})` }}>
           <SlideView slide={slide} theme={deck.theme} width={deck.width} height={deck.height} mode="present" hiddenIds={hidden} />
         </div>
       )}
+      </LiveProvider>
       {ended && <div className="player-end">End of slideshow. Click to exit.</div>}
       {screen !== 'none' && <div style={{ position: 'absolute', inset: 0, background: screen }} />}
     </div>

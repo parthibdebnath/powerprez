@@ -17,6 +17,9 @@ import { InteractionController, revealTargets } from '../engine/interactions';
 import { resolveColor } from '../model/util';
 
 import { QA } from './qa';
+import { LiveProvider, useLiveVersion } from '../render/live';
+import { deckHasFormulas, inputFields } from '../engine/live';
+import { answerFields, startAnswer, swallowAnswerClick, NUMBER_START } from '../render/AnswerField';
 
 // ============================================================================
 // Slideshow player.
@@ -63,6 +66,8 @@ interface Props {
   instant?: boolean;
   /** Play the sound clips of transitions and builds (default true; off for a silent mirror). */
   sounds?: boolean;
+  /** An editing preview: live values show their previews instead of the show's answers. */
+  preview?: boolean;
   className?: string;
 }
 
@@ -93,7 +98,7 @@ function whenIdle(fn: () => void): () => void {
   return () => { cancelAnimationFrame(raf); if (h && w.cancelIdleCallback) w.cancelIdleCallback(h); if (t) clearTimeout(t); };
 }
 
-export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, onIndex, interactive = true, pointer, onAction, children, instant, className, sounds = true }, ref) {
+export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, startIndex = 0, onExit, onState, onIndex, interactive = true, pointer, onAction, children, instant, className, sounds = true, preview }, ref) {
   const W = deck.width, H = deck.height, theme = deck.theme;
   const usePointer = pointer ?? interactive;
   const N = deck.slides.length;
@@ -516,7 +521,15 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const prefetched = !!slide && (prefetchFor === slide.id || !!slide.passThrough);
   const canArm = !instant && prefetched && !trans && !playing && !ended && !!slide && !!nextSlide && nextSlide.id !== slide.id &&
     step >= steps.length && nextSlide.transition.type === 'morph' && nextSlide.transition.duration > 0 && !(returning && histTop.zoom);
-  const armKey = canArm ? `${slide!.id}>${nextSlide!.id}` : null;
+  // A Morph is built from the slides as they look; a new answer means building it again.
+  const liveVer = useLiveVersion(useMemo(() => deckHasFormulas(deck) || inputFields(deck).size > 0, [deck]));
+  const [mver, setMver] = useState(liveVer);
+  useEffect(() => {
+    if (trans || liveVer === mver) return;
+    const t = setTimeout(() => setMver(liveVer), 120); // settle while typing
+    return () => clearTimeout(t);
+  }, [liveVer, mver, trans]);
+  const armKey = canArm ? `${slide!.id}>${nextSlide!.id}#${mver}` : null;
   const [armed, setArmed] = useState<string | null>(null);
   useEffect(() => {
     if (!armKey) { setArmed(null); return; }
@@ -528,6 +541,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   // Morphs further along an in-between chain are built ahead too, one per idle moment while the
   // slide before the chain is shown, and kept until they've played, so no hand-off builds anything.
   const [parked, setParked] = useState<string[]>([]);
+  useEffect(() => { if (!trans) setParked([]); }, [mver]); // eslint-disable-line
   const chainStart = !instant && !ended && slide && !slide.passThrough && nextSlide?.passThrough && !returning && prefetched ? nextIdx : -1;
   const parkWant = useMemo(() => (chainStart >= 0 ? morphsFrom(chainStart).map(([a, b]) => `${deck.slides[a].id}>${deck.slides[b].id}`) : null), [chainStart, morphsFrom, deck.slides]);
   useEffect(() => {
@@ -714,7 +728,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   useEffect(() => {
     if (!interactive) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       const k = e.key;
@@ -732,6 +746,31 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [interactive, next, prev, goto, order, onExit]);
+
+  // ---------- Answer fields: Tab, or just start typing a number ----------
+  const busyRef = useRef(false);
+  busyRef.current = !!trans || ended;
+  const rootNow = useRef(curRoot);
+  rootNow.current = curRoot;
+  useEffect(() => {
+    if (!usePointer) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key !== 'Tab' && !NUMBER_START.test(e.key)) return;
+      if (busyRef.current) return;
+      const root = rootNow.current();
+      const fields = answerFields(root, e.key === 'Tab' ? undefined : 'number');
+      if (!fields.length) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Tab') startAnswer(fields[0]);
+      else startAnswer(fields.find((f) => !f.classList.contains('filled')) ?? fields[0], e.key);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [usePointer]); // eslint-disable-line
 
   // ---------- Media autoplay / pause ----------
   useEffect(() => {
@@ -758,7 +797,8 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
 
   const onClick = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
-    if (t.closest('video, audio, iframe, a, .player-controls')) return;
+    if (t.closest('video, audio, iframe, a, .player-controls, .live-field')) return;
+    if (swallowAnswerClick()) { e.stopPropagation(); return; } // this click just ended typing an answer
     if (usePointer && slide && !trans && !ended) {
       // innermost object with a link or click reaction wins; otherwise its enclosing group's
       const id = chainAt(t).find((x) => { const el = findDeep(slide.elements, x); return !!el && (!!el.link || !!ixCtl.current?.hasClick(x)); });
@@ -793,9 +833,9 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   const parkedMorph = (a: number, b: number) => {
     const from = deck.slides[a], to = deck.slides[b];
     const key = `${from.id}>${to.id}`;
-    if (!parked.includes(key) || morphs.some((m) => (m as { key?: string }).key === 'm:' + key)) return;
+    if (!parked.includes(key) || morphs.some((m) => (m as { key?: string }).key === 'm:' + key + '#' + mver)) return;
     morphs.push(
-      <MorphLayer key={'m:' + key} from={from} to={to} deck={deck} running={false}
+      <MorphLayer key={'m:' + key + '#' + mver} from={from} to={to} deck={deck} running={false}
         fromRoot={() => roots.current.get(from.id) || null} toRoot={() => roots.current.get(to.id) || null}
         fromHidden={passEnd.get(from.id)?.hidden || EMPTY} toHidden={initHidden.get(to.id) || EMPTY} onDone={endTransition}
         fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={null} />,
@@ -813,7 +853,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     if (to.passThrough) for (const j of chainAfter(trans.to)) if (j !== trans.from && j !== trans.to) layers.push({ s: deck.slides[j], hidden: initHidden.get(deck.slides[j].id) || EMPTY, z: 0, visible: false });
     if (isMorph) {
       morphs.push(
-        <MorphLayer key={`m:${from.id}>${to.id}`} from={from} to={to} deck={deck} running easingName={trans.easing ?? t.easing} startAt={trans.startAt}
+        <MorphLayer key={`m:${from.id}>${to.id}#${mver}`} from={from} to={to} deck={deck} running easingName={trans.easing ?? t.easing} startAt={trans.startAt}
           fromRoot={() => roots.current.get(from.id) || null} toRoot={() => roots.current.get(to.id) || null}
           fromHidden={trans.fromHidden} toHidden={trans.toHidden} onDone={endTransition}
           fromGifs={gifMaps.current.get(from.id) ?? null} toGifs={gifMaps.current.get(to.id) ?? null} />,
@@ -829,7 +869,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     }
     if (armedNow && nextSlide) {
       morphs.push(
-        <MorphLayer key={`m:${slide.id}>${nextSlide.id}`} from={slide} to={nextSlide} deck={deck} running={false}
+        <MorphLayer key={`m:${slide.id}>${nextSlide.id}#${mver}`} from={slide} to={nextSlide} deck={deck} running={false}
           fromRoot={() => roots.current.get(slide.id) || null} toRoot={() => roots.current.get(nextSlide.id) || null}
           fromHidden={baseState.hidden} toHidden={initHidden.get(nextSlide.id) || EMPTY} onDone={endTransition}
           fromGifs={gifMaps.current.get(slide.id) ?? null} toGifs={null} />,
@@ -842,6 +882,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
   return (
     <div ref={rootRef} className={'player ' + (usePointer ? 'player-live ' : '') + (className || '')} onClick={onClick} onContextMenu={onContext}
       onPointerOver={onPointerOver} onPointerLeave={onPointerLeave} onPointerMove={onPointerMove}>
+      <LiveProvider deck={deck} show={!preview} canEdit={usePointer && !preview}>
       <div className="player-stage" style={stageStyle}>
         {spec?.black && <div className="player-black" />}
         <div className="player-3d" style={spec?.perspective ? { perspective: W * 1.6 } : undefined}>
@@ -856,6 +897,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
         {morphs}
         {ended && <div className="player-end">End of slideshow. Click to exit.</div>}
       </div>
+      </LiveProvider>
       {screen !== 'none' && <div className={'player-screen ' + screen} />}
       {children}
     </div>

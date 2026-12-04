@@ -8,6 +8,7 @@ import { deckToBlob, downloadBlob } from '../io/file';
 import { toast } from '../store/editor';
 
 import { loadPublic } from './loadPublic';
+import { live } from '../engine/live';
 import { ShowGuard } from '../present/ShowGuard';
 import { SafeShow } from '../present/SafeShow';
 import { useWakeLock } from '../present/wakeLock';
@@ -21,7 +22,7 @@ export function PublicViewer({ id }: { id: string }) {
   useWakeLock(); // a shared link is usually opened to present it
 
   useEffect(() => {
-    loadPublic(id, (done, total) => setProgress({ done, total })).then((d) => { setDeck(d); document.title = d.title; }).catch((e) => setError((e as Error).message));
+    loadPublic(id, (done, total) => setProgress({ done, total })).then((d) => { live.open('pub:' + id, { fresh: true }); setDeck(d); document.title = d.title; }).catch((e) => setError((e as Error).message));
   }, [id]);
 
   const download = async () => {

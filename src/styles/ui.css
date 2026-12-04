@@ -180,3 +180,20 @@
 .insp-ctl > .popup { flex: 1; }
 .insp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
 .insp-cap { font-size: 10px; color: var(--label-2); text-align: center; margin-top: 2px; }
+
+/* inspector: live values */
+.insp-hint { font-size: 11.5px; line-height: 1.45; color: var(--label-2); margin: 2px 0 8px; }
+.insp-hint.err { color: #ff453a; }
+.insp-hint code, .lv-help code, .lv-row code { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--fill-2, rgba(127,127,127,.12)); padding: 1px 4px; border-radius: 4px; }
+.field.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.lv-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.lv-row { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; }
+.lv-row code { align-self: flex-start; word-break: break-all; }
+.lv-row span { color: var(--label-2); }
+.lv-row.err span { color: #ff453a; }
+.lv-builder { display: flex; flex-direction: column; }
+.lv-help { font-size: 11.5px; color: var(--label-2); line-height: 1.45; margin-top: 4px; }
+.lv-help summary { cursor: pointer; color: var(--accent); margin-bottom: 4px; }
+.lv-help p { margin: 0 0 6px; }
+.lv-var { display: grid; grid-template-columns: 96px 1fr 24px; gap: 6px; align-items: center; margin-bottom: 8px; }
+.lv-var small { grid-column: 1 / -1; color: var(--label-2); font-size: 10.5px; margin-top: -3px; }

@@ -1,0 +1,135 @@
+import type { Deck, ID, InputField, SlideElement, TextBody, Variable } from '../model/types';
+import type { Draft } from 'immer';
+import { update, updateElements, useEditor, toast } from '../store/editor';
+import { cleanName, namesIn, renameInHtml, tokensIn, NAME_RE, RESERVED } from '../engine/formula';
+import { uid } from '../model/util';
+import { getActiveEditor, execFormat } from './TextEditor';
+import { textBody } from '../model/defaults';
+
+// Live values in the editor: named values, answer fields, and formulas in text.
+
+type AnyEl = Draft<SlideElement> | SlideElement;
+
+/** Every rich text of the deck (text boxes, shapes, table cells), for reading or rewriting. */
+function eachHtml(d: Pick<Deck, 'slides'>, fn: (html: string) => string | void) {
+  const walk = (els: AnyEl[]) => els.forEach((e) => {
+    if ((e.type === 'text' || e.type === 'shape') && e.text) { const r = fn(e.text.html); if (typeof r === 'string') e.text.html = r; }
+    if (e.type === 'table') e.cells.forEach((row) => row.forEach((c) => { const r = fn(c.html); if (typeof r === 'string') c.html = r; }));
+    if (e.type === 'group') walk(e.children);
+  });
+  d.slides.forEach((s) => walk(s.elements));
+}
+
+/** Names used by formulas anywhere in the deck. */
+export function namesUsed(d: Pick<Deck, 'slides'>): Set<string> {
+  const out = new Set<string>();
+  eachHtml(d, (h) => { for (const t of tokensIn(h)) for (const n of namesIn(t.split('|')[0])) out.add(n.toLowerCase()); });
+  return out;
+}
+
+export function uniqueName(vars: Variable[], base: string): string {
+  const b = cleanName(base) || 'value';
+  const taken = new Set(vars.map((v) => v.name.toLowerCase()));
+  if (!taken.has(b.toLowerCase())) return b;
+  for (let i = 2; ; i++) if (!taken.has(`${b}${i}`.toLowerCase())) return `${b}${i}`;
+}
+
+/** Why a name can't be used, or null. */
+export function nameProblem(vars: Variable[], name: string, self?: ID): string | null {
+  if (!name) return 'Give it a name.';
+  if (!NAME_RE.test(name)) return 'Letters, digits and _ only, starting with a letter.';
+  if (RESERVED.has(name.toLowerCase())) return `“${name}” is a word formulas already use.`;
+  if (vars.some((v) => v.id !== self && v.name.toLowerCase() === name.toLowerCase())) return `There's already a value called “${name}”.`;
+  return null;
+}
+
+export function addVariable(base = 'value', value = ''): ID {
+  const id = uid();
+  update((d) => {
+    d.variables ||= [];
+    d.variables.push({ id, name: uniqueName(d.variables, base), value });
+  });
+  return id;
+}
+
+export function setVariableValue(id: ID, value: string) {
+  update((d) => { const v = d.variables?.find((x) => x.id === id); if (v) v.value = value.slice(0, 200); }, { key: 'var-value:' + id });
+}
+
+/** Rename a value, and every formula that uses it. */
+export function renameVariable(id: ID, raw: string): boolean {
+  const deck = useEditor.getState().deck;
+  const v = deck?.variables?.find((x) => x.id === id);
+  if (!deck || !v) return false;
+  const name = raw.trim();
+  if (name === v.name) return true;
+  const problem = nameProblem(deck.variables || [], name, id);
+  if (problem) { toast(problem); return false; }
+  const from = v.name;
+  update((d) => {
+    const x = d.variables!.find((y) => y.id === id)!;
+    x.name = name;
+    eachHtml(d, (h) => (h.includes('{{') ? renameInHtml(h, from, name) : undefined));
+  });
+  return true;
+}
+
+/** Remove a value; its answer fields go back to plain text. */
+export function deleteVariable(id: ID) {
+  update((d) => {
+    d.variables = (d.variables || []).filter((v) => v.id !== id);
+    const walk = (els: Draft<SlideElement>[]) => els.forEach((e) => { if (e.input?.varId === id) e.input = null; if (e.type === 'group') walk(e.children); });
+    d.slides.forEach((s) => walk(s.elements));
+  });
+}
+
+/** Turn a text box or shape into an answer field (or back). */
+export function setAnswerField(el: SlideElement, on: boolean) {
+  const deck = useEditor.getState().deck!;
+  if (on) {
+    let varId = el.input?.varId;
+    const id = uid();
+    const vars = deck.variables || [];
+    const name = uniqueName(vars, vars.some((v) => v.name === 'guess') ? 'answer' : 'guess');
+    update((d) => {
+      d.variables ||= [];
+      if (!varId || !d.variables.some((v) => v.id === varId)) { d.variables.push({ id, name, value: '50' }); varId = id; }
+    });
+    updateElements([el.id], (e) => {
+      if (e.type !== 'text' && e.type !== 'shape') return;
+      if (!e.text) e.text = textBody('', { align: 'center' }, { vAlign: 'middle', autofit: 'none' }) as Draft<TextBody>;
+      if (!e.text.html.replace(/<[^>]*>/g, '').trim()) e.text.html = '<p>Type here</p>';
+      e.input = { varId: varId!, kind: 'number' };
+    });
+    return;
+  }
+  const varId = el.input?.varId;
+  updateElements([el.id], (e) => { e.input = null; });
+  if (!varId) return;
+  // forget the value too, unless something else still uses it
+  const after = useEditor.getState().deck!;
+  const v = after.variables?.find((x) => x.id === varId);
+  if (!v) return;
+  let fields = 0;
+  const walk = (els: SlideElement[]) => els.forEach((e) => { if (e.input?.varId === varId) fields++; if (e.type === 'group') walk(e.children); });
+  after.slides.forEach((s) => walk(s.elements));
+  if (!fields && !namesUsed(after).has(v.name.toLowerCase())) update((d) => { d.variables = (d.variables || []).filter((x) => x.id !== varId); });
+}
+
+export function setAnswerOptions(elId: ID, p: Partial<InputField>) {
+  updateElements([elId], (e) => { if (e.input) Object.assign(e.input, p); }, { key: 'answer:' + elId });
+}
+
+/** Put a formula into a text: at the caret while editing it, otherwise as a new last line. */
+export function insertFormula(el: SlideElement, formula: string) {
+  const token = `{{ ${formula.trim()} }}`;
+  const editing = useEditor.getState().editingId === el.id && getActiveEditor();
+  if (editing) { execFormat('insertText', token); return; }
+  updateElements([el.id], (e) => {
+    if (e.type !== 'text' && e.type !== 'shape') return;
+    if (!e.text) e.text = textBody('', { align: 'center' }, { vAlign: 'middle', autofit: 'none' }) as Draft<TextBody>;
+    const empty = !e.text.html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, '').trim();
+    const esc = token.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    e.text.html = empty ? `<p>${esc}</p>` : `${e.text.html}<p>${esc}</p>`;
+  });
+}

@@ -11,6 +11,7 @@ import * as C from '../editor/commands';
 import { execFormat, applyInlineStyle, getActiveEditor, onEditorSelection, selectionFormat } from '../editor/TextEditor';
 import { listTypeOf } from '../editor/textOps';
 import { resolveFont, resolveColor } from '../model/util';
+import { LivePanel } from './LivePanel';
 
 const SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 80, 96, 112, 128, 144, 160, 200, 240, 288];
 const WEIGHTS = [{ value: 300, label: 'Light' }, { value: 400, label: 'Regular' }, { value: 500, label: 'Medium' }, { value: 600, label: 'Semibold' }, { value: 700, label: 'Bold' }, { value: 800, label: 'Heavy' }, { value: 900, label: 'Black' }];
@@ -126,6 +127,7 @@ export function TextPanel({ els }: { els: SlideElement[] }) {
           <NumberField value={body.columns || 1} min={1} max={4} width={64} onChange={(v) => setBody((b) => { b.columns = v; })} />
         </Row>
       </Section>
+      {els.length === 1 && <LivePanel el={els[0]} />}
     </>
   );
 }
