@@ -159,3 +159,51 @@ describe('answers during the show', () => {
     expect(inputFields(deck).get('g')).toEqual([{ slide: 0, elId: 'a' }, { slide: 0, elId: 'b' }]);
   });
 });
+
+describe('edge cases from stress testing', () => {
+  it('rounds halves away from zero, negative ones too', () => {
+    expect(ev('2.5 | 0').text).toBe('3');
+    expect(ev('-2.5 | 0').text).toBe('-3');
+    expect(ev('round(-2.5)').text).toBe('-3');
+    expect(ev('-0.5 | #').text).toBe('-1');
+    expect(ev('1.005 | 0.00').text).toBe('1.01');
+    expect(ev('-1.005 | 0.00').text).toBe('-1.01');
+    expect(ev('pctchange(97.5, 100) | +0%').text).toBe('-3%');
+    expect(ev('0.1 + 0.2').text).toBe('0.3');
+  });
+  it('reads Indian digit grouping and scientific notation', () => {
+    expect(parseNumber('22,00,000')).toBe(2200000);
+    expect(parseNumber('1,50,00,000')).toBe(15000000);
+    expect(parseNumber('₹22,00,000')).toBe(2200000);
+    expect(parseNumber('1e5')).toBe(100000);
+    expect(parseNumber('2.5E-3')).toBe(0.0025);
+    expect(parseNumber('-1e3')).toBe(-1000);
+    // unchanged
+    expect(parseNumber('1,250')).toBe(1250);
+    expect(parseNumber('1,5')).toBe(1.5);
+    expect(parseNumber('12,34,567')).toBe(1234567);
+    expect(parseNumber('1,23,4567')).toBeNull();
+    expect(parseNumber('e5')).toBeNull();
+  });
+  it('shows huge numbers in full, not as 1e+21', () => {
+    expect(ev('1e21 | 0').text).toBe('1000000000000000000000');
+    expect(ev('1e21 | #,##0').text).toBe('1,000,000,000,000,000,000,000');
+    expect(ev('1e21').text).toBe('1,000,000,000,000,000,000,000');
+    expect(ev('1000.5').text).toBe('1,000.5');
+    expect(ev('100').text).toBe('100');
+  });
+  it('says what went wrong: by zero, or too big', () => {
+    expect(ev('1 / 0').error).toBe('divides by zero');
+    expect(ev('0 / 0').error).toBe('divides by zero');
+    expect(ev('10 mod 0').error).toBe('divides by zero');
+    expect(ev('pctoff(5, 0)').error).toBe('divides by zero');
+    expect(ev('pctoff(0, 0)').error).toBe('divides by zero');
+    expect(ev('accuracy(5, 0)').error).toBe('divides by zero');
+    expect(ev('2 ^ 2000').error).toBe('the number is too big');
+    expect(ev('pctoff(2200000, guess) | #,##0.0%', { guess: '9' }).text).toBe('24,444,344.4%');
+  });
+  it('renames a value however its formulas capitalise it', () => {
+    expect(renameInHtml('<p>{{ Guess + GUESS + guess + "guess" + guesses }}</p>', 'guess', 'answer'))
+      .toBe('<p>{{ answer + answer + answer + "guess" + guesses }}</p>');
+  });
+});

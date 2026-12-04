@@ -176,9 +176,11 @@ const num = (v: Val): number => {
 };
 const truthy = (v: Val) => (typeof v === 'number' ? v !== 0 && !Number.isNaN(v) : !!v && !/^(false|no|0)$/i.test(v.trim()));
 const finite = (n: number) => {
-  if (!Number.isFinite(n)) throw new FormulaError(Number.isNaN(n) ? 'not a number' : 'divides by zero');
+  if (!Number.isFinite(n)) throw new FormulaError(Number.isNaN(n) ? 'not a number' : 'the number is too big');
   return n;
 };
+/** Divide, saying so when it's by zero (rather than "too big" or "not a number"). */
+const over = (b: number) => { if (b === 0) throw new FormulaError('divides by zero'); return b; };
 
 type Fn = (args: Val[], lazy: Node[], scope: Scope, ev: (n: Node) => Val) => Val;
 const nums = (f: (xs: number[]) => number, min = 1): Fn => (a) => {
@@ -189,7 +191,13 @@ const arity = (n: number, f: (...xs: number[]) => number): Fn => (a) => {
   if (a.length !== n) throw new FormulaError(`needs ${n} value${n > 1 ? 's' : ''}`);
   return finite(f(...a.map(num)));
 };
-const roundTo = (x: number, d = 0) => { const k = 10 ** Math.max(-12, Math.min(12, Math.round(d))); return Math.round((x + Number.EPSILON * Math.sign(x)) * k) / k; };
+const roundTo = (x: number, d = 0) => {
+  const k = 10 ** Math.max(-12, Math.min(12, Math.round(d)));
+  if (Math.abs(x) * k >= 2 ** 52) return x; // already whole at this precision
+  // halves go away from zero (2.5 → 3, −2.5 → −3); the nudge keeps 1.005 → 1.01
+  const r = Math.round(Math.abs(x) * k * (1 + Number.EPSILON)) / k;
+  return x < 0 ? -r : r;
+};
 
 /** Lazily-evaluated functions (only the branch taken is computed, so a missing value in the other is fine). */
 const LAZY = new Set(['if', 'ifmissing', 'filled']);
@@ -208,14 +216,14 @@ export const FUNCS: Record<string, Fn> = {
   average: nums((x) => x.reduce((s, v) => s + v, 0) / x.length),
   clamp: arity(3, (x, lo, hi) => Math.min(Math.max(x, lo), hi)),
   /** a as a percentage of b. */
-  pct: arity(2, (a, b) => (a / b) * 100),
+  pct: arity(2, (a, b) => (a / over(b)) * 100),
   /** How far a is from b, in percent of b (always positive): how far off a guess was. */
-  pctoff: arity(2, (a, b) => (Math.abs(a - b) / Math.abs(b)) * 100),
+  pctoff: arity(2, (a, b) => (Math.abs(a - b) / Math.abs(over(b))) * 100),
   /** Change from b to a, in percent of b (negative when a is lower). */
-  pctchange: arity(2, (a, b) => ((a - b) / Math.abs(b)) * 100),
-  pctdiff: arity(2, (a, b) => ((a - b) / Math.abs(b)) * 100),
+  pctchange: arity(2, (a, b) => ((a - b) / Math.abs(over(b))) * 100),
+  pctdiff: arity(2, (a, b) => ((a - b) / Math.abs(over(b))) * 100),
   /** Accuracy in percent: 100 for an exact guess, 0 when off by 100 % or more. */
-  accuracy: arity(2, (a, b) => Math.max(0, 100 - (Math.abs(a - b) / Math.abs(b)) * 100)),
+  accuracy: arity(2, (a, b) => Math.max(0, 100 - (Math.abs(a - b) / Math.abs(over(b))) * 100)),
   diff: arity(2, (a, b) => Math.abs(a - b)),
   /** The value (of the rest) closest to the first one. */
   closest: (a) => {
@@ -296,8 +304,8 @@ function evaluate(node: Node, scope: Scope): Val {
         }
         case '-': return finite(num(a) - num(b));
         case '*': return finite(num(a) * num(b));
-        case '/': return finite(num(a) / num(b));
-        case 'mod': return finite(num(a) % num(b));
+        case '/': { const x = num(a); return finite(x / over(num(b))); }
+        case 'mod': { const x = num(a); return finite(x % over(num(b))); }
         case '^': return finite(num(a) ** num(b));
       }
       // comparisons: numbers when both read as numbers, text otherwise (case-insensitive)
@@ -374,6 +382,8 @@ export function parseNumber(raw: string): number | null {
     mult = u === 'k' ? 1e3 : u === 'm' || u === 'mn' ? 1e6 : 1e9;
     s = s.slice(0, -suf[1].length);
   }
+  // scientific notation: 1e5, 2.5E-3
+  if (/^\d+(?:\.\d+)?[eE][+-]?\d+$/.test(s)) { const n = Number(s) * mult; return Number.isFinite(n) ? (neg ? -n : n) : null; }
   if (!/^[\d.,]+$/.test(s) || !/\d/.test(s)) return null;
   const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
   if (lastDot >= 0 && lastComma >= 0) {
@@ -381,7 +391,8 @@ export function parseNumber(raw: string): number | null {
     s = lastDot > lastComma ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
   } else if (lastComma >= 0) {
     // only commas: thousands when every group after the first has three digits ("1,250", "12,000,000")
-    s = /^\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : (s.split(',').length === 2 ? s.replace(',', '.') : '');
+    // Indian lakh/crore grouping too ("22,00,000", "1,50,00,000")
+    s = /^\d{1,3}(,\d{3})+$/.test(s) || /^\d{1,2}(,\d{2})+,\d{3}$/.test(s) ? s.replace(/,/g, '') : (s.split(',').length === 2 ? s.replace(',', '.') : '');
   } else if ((s.match(/\./g) || []).length > 1) {
     s = /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : '';
   }
@@ -389,6 +400,12 @@ export function parseNumber(raw: string): number | null {
   const n = Number(s) * mult;
   if (!Number.isFinite(n)) return null;
   return neg ? -n : n;
+}
+
+/** Like toFixed, without switching to 1e+21 for big numbers. */
+function fixed(n: number, d: number): string {
+  if (Math.abs(n) < 1e21) return n.toFixed(d);
+  return n.toLocaleString('en-US', { useGrouping: false, minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
 function group(intPart: string): string {
@@ -399,7 +416,7 @@ function group(intPart: string): string {
 export function formatNumber(n: number): string {
   if (Object.is(n, -0)) n = 0;
   const r = roundTo(n, Math.abs(n) >= 100 ? 1 : 2);
-  const [i, d] = Math.abs(r).toFixed(Math.abs(n) >= 100 ? 1 : 2).replace(/\.?0+$/, '').split('.');
+  const [i, d] = fixed(Math.abs(r), Math.abs(n) >= 100 ? 1 : 2).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').split('.');
   return (r < 0 ? '-' : '') + group(i) + (d ? '.' + d : '');
 }
 
@@ -429,7 +446,7 @@ export function formatValue(v: Val, pattern?: string): string {
   const [ip, dp = ''] = m[0].split('.');
   const minD = (dp.match(/0/g) || []).length, maxD = dp.length;
   const r = roundTo(v, maxD);
-  let s = Math.abs(r).toFixed(maxD);
+  let s = fixed(Math.abs(r), maxD);
   if (maxD > minD) {
     // trim optional (#) decimals
     let [a, b = ''] = s.split('.');
@@ -520,7 +537,7 @@ export function resolveHtml(html: string, scope: Scope, opts: { editor?: boolean
 /** Rename a value inside every formula of an HTML text (outside quoted text). */
 export function renameInHtml(html: string, from: string, to: string): string {
   if (!hasTokens(html) || from === to) return html;
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}_])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_(])`, 'gu');
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}_])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_(])`, 'giu');
   return html.replace(TOKEN_RE, (_m, inner: string) => {
     // only touch unquoted parts
     const parts = inner.split(/("[^"]*"|'[^']*'|&quot;[\s\S]*?&quot;|“[^”]*”)/);

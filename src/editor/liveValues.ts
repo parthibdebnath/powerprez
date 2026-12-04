@@ -76,6 +76,11 @@ export function renameVariable(id: ID, raw: string): boolean {
 
 /** Remove a value; its answer fields go back to plain text. */
 export function deleteVariable(id: ID) {
+  const deck = useEditor.getState().deck;
+  const v = deck?.variables?.find((x) => x.id === id);
+  let used = 0;
+  if (deck && v) eachHtml(deck, (h) => { for (const t of tokensIn(h)) if (namesIn(t.split('|')[0]).some((n) => n.toLowerCase() === v.name.toLowerCase())) used++; });
+  if (used) toast(`Removed “${v!.name}”: ${used} formula${used > 1 ? 's use' : ' uses'} it and now show${used > 1 ? '' : 's'} a warning. Undo to bring it back.`);
   update((d) => {
     d.variables = (d.variables || []).filter((v) => v.id !== id);
     const walk = (els: Draft<SlideElement>[]) => els.forEach((e) => { if (e.input?.varId === id) e.input = null; if (e.type === 'group') walk(e.children); });
