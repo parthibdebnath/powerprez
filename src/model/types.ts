@@ -428,6 +428,9 @@ export interface Slide {
   /** End of a branch: when the slide is finished, return to the slide that linked here
    *  (if it was reached by a link) instead of going on to the next slide. */
   returnAfter?: boolean;
+  /** Screen chart: while presenting, the slide is redrawn to fill the whole screen, whatever its
+   *  shape, to check the projector (see src/engine/screenChart.ts). */
+  screenChart?: 'shape' | 'edges' | 'seats' | 'report';
 }
 
 export interface Asset {

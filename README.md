@@ -44,6 +44,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - auto-advance and loop
   - built to keep going: if one object fails to draw it's left out; if the show itself fails it picks up again on the same slide, skipping a slide that keeps failing, and as a last resort carries on in a plain safe mode (finished slides, no animation)
   - shared links download every picture, sound and video before the show starts (retrying failures), so a flaky network can't leave a slide incomplete; the whole app is stored for offline use when first visited
+- **Screen & Stress Test.** A built-in deck at `/p/screen-test` (also on the home page, no sign-in) for trying out a computer and projector: the screen's shape, how close to the edges is safe, what the back row can see, then heavy glass, Morph, builds and video, with a report of how smoothly they ran. See [docs/SCREEN-TEST.md](docs/SCREEN-TEST.md).
 - **Cloud library.** Sign in with a library name and password, and every change autosaves online a moment after you make it. Sign in on another computer to pick up where you left off. See [docs/CLOUD.md](docs/CLOUD.md).
   - End-to-end encrypted: presentations and media are encrypted in the browser with your password, so the server only stores ciphertext.
   - Works offline: changes wait on this computer and upload when you reconnect. Edits made at the same time on two computers ask which version to keep, or keep both.
@@ -111,6 +112,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 
 | Script | What it checks |
 |---|---|
+| `screen-test.mjs [outdir] [baseURL] [throttle] [WxH]` | The Screen & Stress Test from the home page on five screen shapes: every click, charts fill the screen and name its shape, the report covers every test, no errors |
 | `offslide.mjs` | Objects off the slide stay visible (dimmed) and selectable in the editor, the canvas scrolls to them, no seam at the slide edge, long text can't scroll the slide, the slideshow still clips |
 | `glass.mjs [outdir] [throttle]` | Liquid glass lens: shows what's beneath, selection, presets, frame times dragging it and presenting it |
 | `glass-live.mjs [outdir] [throttle]` | Liquid glass while presenting: builds and loops under the lens, a lens sweeping on a Move path, a Morph under a growing lens; frame times |

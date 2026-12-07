@@ -146,7 +146,7 @@ export function sampleDeck(photoId?: string): Deck {
 }
 
 /** Procedural "photo" so the showcase needs no network. */
-async function makePhoto(): Promise<Blob | null> {
+export async function makePhoto(): Promise<Blob | null> {
   const c = document.createElement('canvas');
   c.width = 1920; c.height = 1080;
   const g = c.getContext('2d');

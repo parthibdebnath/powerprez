@@ -1,5 +1,6 @@
 // Whitelist sanitizer for rich text. Used on paste, on file open and on
 // loading published decks (which are untrusted input).
+import { CHART_KINDS, type ChartKind } from '../engine/screenChart';
 
 const ALLOWED = new Set(['P', 'DIV', 'BR', 'SPAN', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'UL', 'OL', 'LI', 'A', 'SUB', 'SUP', 'FONT', 'CODE', 'MARK']);
 const BLOCK = new Set(['P', 'DIV', 'LI', 'UL', 'OL']);
@@ -144,6 +145,7 @@ export function sanitizeDeck<T>(deck: T): T {
       else if (k === 'interactions') rec[k] = cleanInteractions(v);
       else if (k === 'glass') rec[k] = cleanGlass(v);
       else if (k === 'sound') rec[k] = cleanSound(v);
+      else if (k === 'screenChart') rec[k] = CHART_KINDS.includes(v as ChartKind) ? v : undefined;
       else if (k === 'gait') rec[k] = v === 'walk' || v === 'swim' ? v : undefined;
       else if (k === 'gaitSize' || k === 'gaitCount') rec[k] = finite(v, 0, 2000);
       else if ((k === 'url' || k === 'href') && typeof v === 'string' && /^\s*javascript:/i.test(v)) rec[k] = '';

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Play, Download, MonitorPlay, Maximize } from 'lucide-react';
 import type { Deck } from '../model/types';
 import { putAsset } from '../io/db';
@@ -19,6 +19,7 @@ export function PublicViewer({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<null | { presenter: boolean }>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const at = useRef(0); // slide the page's own player is on
   useWakeLock(); // a shared link is usually opened to present it
 
   useEffect(() => {
@@ -58,7 +59,8 @@ export function PublicViewer({ id }: { id: string }) {
       </header>
       <main className="pub-stage">
         <div className="pub-frame">
-          <ShowGuard start={0} total={deck.slides.length} safe={(st) => <SafeShow deck={deck} startIndex={st} />}>{(st, k, track) => <Player key={k} deck={deck} startIndex={st} interactive={!playing} onIndex={track} />}</ShowGuard>
+          {/* not while the full-screen show is up: its animations would keep running underneath */}
+          {!playing && <ShowGuard start={at.current} total={deck.slides.length} safe={(st) => <SafeShow deck={deck} startIndex={st} />}>{(st, k, track) => <Player key={k} deck={deck} startIndex={st} onIndex={(i) => { at.current = i; track(i); }} />}</ShowGuard>}
           <button className="pub-fs" title="Full screen" onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); setPlaying({ presenter: false }); }}><Maximize size={16} /></button>
         </div>
         <div className="pub-hint">Click the slide or press → to advance · {deck.slides.filter((s) => !s.hidden).length} slides</div>

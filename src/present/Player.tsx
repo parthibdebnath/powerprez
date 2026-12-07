@@ -17,6 +17,8 @@ import { InteractionController, revealTargets } from '../engine/interactions';
 import { resolveColor } from '../model/util';
 
 import { QA } from './qa';
+import { ScreenChart } from './ScreenChart';
+import { FrameMeter, testName, alwaysMoving } from './frameMeter';
 import { LiveProvider, useLiveVersion } from '../render/live';
 import { deckHasFormulas, inputFields } from '../engine/live';
 import { answerFields, startAnswer, swallowAnswerClick, NUMBER_START } from '../render/AnswerField';
@@ -670,6 +672,16 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     if (import.meta.env.DEV || QA) (window as unknown as { __ppPlayer?: unknown }).__ppPlayer = { ...stateObj, busy: !!(trans || playing) };
   });
 
+  // Decks with a report chart measure how smoothly they run.
+  const [meter] = useState(() => (deck.slides.some((s) => s.screenChart === 'report') ? new FrameMeter() : null));
+  useEffect(() => { if (!meter) return; meter.start(); return () => meter.stop(); }, [meter]);
+  useLayoutEffect(() => {
+    if (!meter) return;
+    const on = trans ? deck.slides[trans.to] : slide;
+    const moving = !ended && screen === 'none' && !!on && (!!trans || !!playing || alwaysMoving(on));
+    meter.watch(moving ? testName(on) : null, !trans && !playing && !!slide?.screenChart);
+  }, [meter, deck, slide, trans, playing, ended, screen]);
+
   // Ambient loops stop when their slide is left or their build is stepped back over.
   useEffect(() => {
     loopAnims.current = loopAnims.current.filter((l) => {
@@ -898,6 +910,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
         {ended && <div className="player-end">End of slideshow. Click to exit.</div>}
       </div>
       </LiveProvider>
+      {slide?.screenChart && !trans && !ended && !preview && <ScreenChart key={slide.id} deck={deck} slide={slide} meter={meter} />}
       {screen !== 'none' && <div className={'player-screen ' + screen} />}
       {children}
     </div>

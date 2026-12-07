@@ -6,7 +6,7 @@ const CACHE = 'powerprez-v1';
 // Scope path: '/' at the domain root, '/powerprez/' on GitHub Pages.
 const BASE = new URL(self.registration.scope).pathname;
 
-// The whole app (every JS/CSS file, listed by the build in precache.json) is stored on install,
+// The whole app (every JS/CSS file and the test deck's clip, listed by the build in precache.json) is stored on install,
 // so screens never opened on this device (the slideshow, presenter view, a shared link) still
 // open with no network. Fonts are stored as they're used.
 async function precache() {

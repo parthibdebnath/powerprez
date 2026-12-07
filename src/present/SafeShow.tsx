@@ -4,6 +4,7 @@ import { SlideView } from '../render/SlideView';
 import { buildSteps, stateAfter } from '../engine/animations';
 import type { PlayerControl, PlayerState } from './Player';
 import { QA } from './qa';
+import { ScreenChart } from './ScreenChart';
 import { LiveProvider } from '../render/live';
 import { swallowAnswerClick } from '../render/AnswerField';
 
@@ -68,6 +69,7 @@ export const SafeShow = forwardRef<PlayerControl, Props>(function SafeShow({ dec
         </div>
       )}
       </LiveProvider>
+      {slide?.screenChart && !ended && <ScreenChart key={slide.id} deck={deck} slide={slide} />}
       {ended && <div className="player-end">End of slideshow. Click to exit.</div>}
       {screen !== 'none' && <div style={{ position: 'absolute', inset: 0, background: screen }} />}
     </div>

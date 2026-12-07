@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, FolderOpen, Sparkles, MousePointerClick, Search, MoreHorizontal, Cloud, CloudUpload, CloudDownload } from 'lucide-react';
+import { Plus, FolderOpen, Sparkles, MousePointerClick, Projector, Search, MoreHorizontal, Cloud, CloudUpload, CloudDownload } from 'lucide-react';
 import { listDocs, deleteDoc, loadDoc, saveDoc, type DocMeta } from '../io/db';
 import { navigate } from '../router';
 import { SlideThumb } from '../render/SlideView';
@@ -15,6 +15,7 @@ import { saveDeckToFile, openDeckFile } from '../io/file';
 import { migrateDeck } from '../model/migrate';
 import { setAppearance, useUI } from '../store/ui';
 import { useCloud, pullDoc, type CloudInfo } from '../io/cloud';
+import { SCREEN_TEST_ID } from './loadPublic';
 import { CloudChip } from '../ui/Cloud';
 import { alertDialog } from '../ui/Dialog';
 
@@ -103,6 +104,8 @@ export function Home() {
     { label: 'Delete', danger: true, action: async () => { if (await confirmDialog(`Delete “${m.title}”?`, cloud !== 'off' ? 'This removes it from this browser and from your cloud library (on every device). Files you saved to your computer and published links are not affected.' : 'This removes it from this browser. Files you saved to your computer and published links are not affected.', 'Delete', true)) { await deleteDoc(m.id); refresh(); } } },
   ];
 
+  // Nothing saved here yet (say, the computer in the room you'll present in): the examples come first.
+  const examplesFirst = docs?.length === 0 && !cloudOnly.length;
   const match = (t: string) => !q || t.toLowerCase().includes(q.toLowerCase());
   const filtered = (docs || []).filter((d) => match(d.title));
   const cloudMenu = (c: CloudInfo): MenuItem[] => [
@@ -130,12 +133,17 @@ export function Home() {
           ], r.right - 200, r.bottom + 4); }}><MoreHorizontal size={16} /></button>
         </div>
       </header>
-      <div className="home-scroll">
+      <div className={'home-scroll' + (examplesFirst ? ' examples-first' : '')}>
         <ThemeChooser onCreate={create} />
-        <section className="home-section">
-          <div className="home-section-head"><h2>Recents</h2></div>
+        <section className="home-section home-docs">
+          <div className="home-section-head"><h2>{examplesFirst ? 'Examples' : 'Recents'}</h2></div>
           {docs === null ? null : (
             <div className="doc-grid">
+              <button className="doc-card screen-test" onClick={() => navigate(`/p/${SCREEN_TEST_ID}`)}>
+                <div className="doc-thumb tour-thumb screen-test"><Projector size={28} /><span>Screen & Stress Test</span></div>
+                <div className="doc-name">Test a computer & projector</div>
+                <div className="doc-date">Screen shape, safe edges, heavy animation</div>
+              </button>
               <button className="doc-card tour" onClick={tour}>
                 <div className="doc-thumb tour-thumb"><Sparkles size={28} /><span>Powerprez Showcase</span></div>
                 <div className="doc-name">Showcase: Morph & more</div>

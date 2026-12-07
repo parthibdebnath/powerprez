@@ -3,13 +3,13 @@ import react from '@vitejs/plugin-react';
 import { cloudDevPlugin } from './devtools/cloudDevPlugin';
 import type { Plugin } from 'vite';
 
-/** Lists every JS/CSS file of the build in precache.json, so the service worker can store the whole
+/** Lists every JS/CSS file (and the test deck's clip) of the build in precache.json, so the service worker can store the whole
  *  app as soon as it installs (not just the screens visited so far) and keep working offline. */
 const precacheList = (): Plugin => ({
   name: 'precache-list',
   apply: 'build',
   generateBundle(_, bundle) {
-    const files = Object.keys(bundle).filter((f) => /\.(js|css)$/.test(f)).sort();
+    const files = Object.keys(bundle).filter((f) => /\.(js|css|webm)$/.test(f)).sort();
     this.emitFile({ type: 'asset', fileName: 'precache.json', source: JSON.stringify(files) });
   },
 });

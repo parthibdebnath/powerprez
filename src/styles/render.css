@@ -73,6 +73,7 @@
 .player-prefetch { visibility: hidden; pointer-events: none; z-index: -1; }
 .player-black { position: absolute; inset: 0; background: #000; }
 .player-end { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.6); font: 500 32px var(--font-ui); background: #000; }
+.player-chart { position: absolute; inset: 0; z-index: 40; overflow: hidden; pointer-events: none; }
 .player-screen { position: absolute; inset: 0; z-index: 50; }
 .player-screen.black { background: #000; }
 .player-screen.white { background: #fff; }
