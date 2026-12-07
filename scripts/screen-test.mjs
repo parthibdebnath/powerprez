@@ -24,6 +24,7 @@ for (const [n, [w, h, ratio, deck]] of SCREENS.entries()) {
   const calls = [];
   page.on('request', (r) => { if (/\/api\/(deck|upload|auth)/.test(r.url())) calls.push(r.url()); });
   await page.goto(base + '?qa', { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.doc-card.screen-test', { timeout: 30000 });
   if (n === 0) await page.screenshot({ path: `${out}/home.png` });
   await page.click('.doc-card.screen-test');
   await page.waitForSelector('.pub-actions .btn.primary', { timeout: 60000 });
