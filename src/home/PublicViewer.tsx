@@ -53,8 +53,8 @@ export function PublicViewer({ id }: { id: string }) {
         <div className="pub-title"><img src={`${import.meta.env.BASE_URL}icon.svg`} width={22} height={22} alt="" /><span>{deck.title}</span></div>
         <div className="pub-actions">
           {deck.settings.allowDownload && <button className="btn" onClick={download}><Download size={14} /> Download</button>}
-          <button className="btn" onClick={() => setPlaying({ presenter: true })}><MonitorPlay size={14} /> Present</button>
-          <button className="btn primary" onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); setPlaying({ presenter: false }); }}><Play size={13} fill="currentColor" /> Play</button>
+          <button className="btn icon" title="Presenter view: notes and a timer here, slides in a second window" aria-label="Presenter view" onClick={() => setPlaying({ presenter: true })}><MonitorPlay size={14} /></button>
+          <button className="btn primary" onClick={(e) => { e.currentTarget.blur(); document.documentElement.requestFullscreen?.().catch(() => {}); setPlaying({ presenter: false }); }}><Play size={13} fill="currentColor" /> Present</button>
         </div>
       </header>
       <main className="pub-stage">

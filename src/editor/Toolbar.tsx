@@ -99,14 +99,14 @@ export function Toolbar() {
         <Item icon={<Redo2 size={18} />} label="Redo" disabled={!canRedo} onClick={redo} />
       </div>
       <div className="tb-group center">
-        <Item refEl={refs.play} icon={<Play size={18} fill="currentColor" />} label="Play" accent menu onClick={(e) => {
-          if (e.altKey) { A.playWithPresenter(); return; }
+        <Item refEl={refs.play} icon={<Play size={18} fill="currentColor" />} label="Play" accent onClick={(e) => { (e.currentTarget as HTMLElement).blur(); if (e.altKey) A.playWithPresenter(); else A.play(); }} />
+        <button className="tb-item tb-more" title="More ways to play" aria-label="More ways to play" onClick={() => {
           menuAt(refs.play.current, [
             { label: 'Play Slideshow', shortcut: 'Mod+Enter', action: () => A.play() },
             { label: 'Play from Beginning', shortcut: 'Mod+Shift+Enter', action: () => A.play(true) },
             { label: 'Play with Presenter View', shortcut: 'Mod+Alt+Enter', icon: <MonitorPlay size={14} />, action: () => A.playWithPresenter() },
           ]);
-        }} />
+        }}><ChevronDown size={11} strokeWidth={3} /></button>
         <span className="tb-space" />
         <Item refEl={refs.table} icon={<Table size={18} />} label="Table" active={pop === 'table'} onClick={() => setPop(pop === 'table' ? null : 'table')} />
         <Item refEl={refs.chart} icon={<ChartColumn size={18} />} label="Chart" active={pop === 'chart'} onClick={() => setPop(pop === 'chart' ? null : 'chart')} />

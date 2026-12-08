@@ -2,7 +2,7 @@
 
 A built-in deck for trying out the computer and projector you'll present with. Open the site and click **Screen & Stress Test**, or go straight to `/p/screen-test`. It needs no sign-in, and once the site has loaded it also runs offline.
 
-Press **Play**. Use full screen on the projector: the charts measure the screen they're shown on. With an extended desktop, use **Present** and click the audience window on the projector to make it full screen.
+Press **Present**. Use full screen on the projector: the charts measure the screen they're shown on. With an extended desktop, use presenter view (the button beside Present) and click the audience window on the projector to make it full screen.
 
 ## The screen (slides 2 to 5)
 

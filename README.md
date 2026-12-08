@@ -38,8 +38,8 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - Answers survive an accidental Esc, a reload or a crash (kept 12 hours); starting from the first slide begins afresh.
 - **Liquid glass.** Turn any shape into a glass lens that magnifies and bends what's behind it, with magnify, refraction, frost, tint, rim light and depth sliders, plus Magnifier, Clear, Frosted and Bubble presets. Insert › Liquid Glass Magnifier adds one ready to use. It stays live while presenting: builds and Morphs under it play inside it, and on a Move path it sweeps across the slide. See [docs/LIQUID-GLASS.md](docs/LIQUID-GLASS.md).
 - **Off-slide objects.** Objects parked partly or fully outside the slide stay visible in the editor, dimmed on the canvas around it, so you can place entrances and motion paths precisely. They're hidden while presenting. Toggle with View › Show Objects Off the Slide.
-- **Presenting.** Full-screen slideshow with:
-  - presenter view, showing current and next slide, notes, a timer and a separate audience window
+- **Presenting.** Play or Present fills the screen with the slide and nothing else; controls appear only when the mouse goes to the bottom middle. Also:
+  - optional presenter view, showing current and next slide, notes, a timer and a separate audience window
   - laser pointer, black or white screen, and a slide grid
   - auto-advance and loop
   - built to keep going: if one object fails to draw it's left out; if the show itself fails it picks up again on the same slide, skipping a slide that keeps failing, and as a last resort carries on in a plain safe mode (finished slides, no animation)
@@ -118,6 +118,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `glass-live.mjs [outdir] [throttle]` | Liquid glass while presenting: builds and loops under the lens, a lens sweeping on a Move path, a Morph under a growing lens; frame times |
 | `torture-deck.mjs <mediaDir> <out.pprez>` | Builds the torture deck: every transition and direction, every build effect, Morph chains through in-between slides, glass, sounds, video, GIF, groups, auto-advance, hidden slides and both sample decks |
 | `marathon.mjs <deck.pprez> <outdir> [base] [phases]` | Presentation-day run on the production build (`vite preview`): forward, again, backward, 4x CPU, key mashing, mid-transition freezes / resizes / network loss / hidden tab, five screen sizes, memory over repeated runs. Every finished slide must look identical every time |
+| `plain-present.mjs [outdir] [baseURL]` | Play and Present go straight to full screen in one click: no presenter view, second window or controls over the slide until the mouse goes to the bottom middle |
 | `presenter-sync.mjs <deck.pprez>` | Presenter view drives the audience window through a whole deck: same slide and build step after every click, after a burst of fast clicks and after reloading the audience window |
 | `firefox-run.mjs <deck.pprez> <chromeShots>` | The torture deck in Firefox: every click, no errors, and each finished slide compared with Chrome's |
 | `fullscreen.mjs` | Only Esc ends the show: switching tabs or full screen ending by itself keeps it running, and the next key or click returns to full screen |

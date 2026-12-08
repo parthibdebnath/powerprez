@@ -44,17 +44,24 @@ export async function warmUp(deck: Deck) {
   await document.fonts.ready;
 }
 
-function useIdle(ms = 2200) {
-  const [idle, setIdle] = useState(false);
+/** Pointer state during the show. Nothing but the slide is shown until the mouse moves (cursor), and
+ *  the controls only appear when it goes to the bottom middle of the screen, where they are. */
+function usePointer(ms = 2200) {
+  const [idle, setIdle] = useState(true);
+  const [controls, setControls] = useState(false);
   useEffect(() => {
     let t: ReturnType<typeof setTimeout>;
-    const wake = () => { setIdle(false); clearTimeout(t); t = setTimeout(() => setIdle(true), ms); };
-    wake();
+    const wake = (e: PointerEvent) => {
+      setIdle(false);
+      setControls(e.clientY > window.innerHeight - 100 && Math.abs(e.clientX - window.innerWidth / 2) < 240);
+      clearTimeout(t);
+      t = setTimeout(() => { setIdle(true); setControls(false); }, ms);
+    };
     window.addEventListener('pointermove', wake);
     window.addEventListener('pointerdown', wake);
     return () => { clearTimeout(t); window.removeEventListener('pointermove', wake); window.removeEventListener('pointerdown', wake); };
   }, [ms]);
-  return idle;
+  return { idle, controls };
 }
 
 function Laser({ on }: { on: boolean }) {
@@ -106,7 +113,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   const [state, setState] = useState<PlayerState | null>(null);
   const [grid, setGrid] = useState(false);
   const [laser, setLaser] = useState(false);
-  const idle = useIdle();
+  const { idle, controls } = usePointer();
   const chan = useRef<BroadcastChannel | null>(null);
   const audience = useRef<Window | null>(null);
   const [presenterMode, setPresenterMode] = useState(!!presenter);
@@ -253,7 +260,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
 
   return createPortal(
     <LiveProvider deck={deck} show>
-    <div ref={ref} className={'slideshow' + (idle ? ' idle' : '') + (laser ? ' laser-on' : '')}>
+    <div ref={ref} className={'slideshow' + (idle ? ' idle' : '') + (controls ? ' controls-on' : '') + (laser ? ' laser-on' : '')}>
       {ready ? (
         <ShowGuard start={startIdx} total={deck.slides.length} safe={(st) => <SafeShow ref={player} deck={deck} startIndex={st} onExit={onExit} onState={setState} />}>{(st, k, track) => <Player key={k} ref={player} deck={deck} startIndex={st} onExit={onExit} onIndex={track} onState={setState} />}</ShowGuard>
       ) : <div className="ss-loading"><div className="spinner" /></div>}

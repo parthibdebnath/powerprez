@@ -132,7 +132,7 @@ export function sampleDeck(photoId?: string): Deck {
   S.push(slide([
     makeText('Present like a pro', { x: 160, y: 100, w: 1600, h: 130 }, { ...H1, fontSize: 92 }),
     makeText('<ul><li>Presenter view with notes, timer and next slide</li><li>Laser pointer (L), black screen (B), slide grid (G)</li><li>Runs smoothly on any computer — no GPU required</li><li>Export to PDF, or publish a link anyone can open</li></ul>', { x: 160, y: 290, w: 1500, h: 560 }, { fontSize: 50, lineHeight: 1.5 }),
-  ], { transition: tr('reveal', 'right', 1000), notes: 'Try Play → Play with Presenter View to see these notes next to the slide.' }));
+  ], { transition: tr('reveal', 'right', 1000), notes: 'Try Play › Play with Presenter View in the menu bar to see these notes next to the slide.' }));
 
   // ---------- 18. Thank you ----------
   S.push(slide([
