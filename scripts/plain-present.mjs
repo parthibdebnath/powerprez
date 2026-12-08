@@ -37,6 +37,7 @@ const plain = async (name) => {
   check(!s.show && !s.fs, `${name}: Esc ends the show`);
 };
 await page.goto(base + '?qa', { waitUntil: 'networkidle0' });
+await page.waitForSelector('.doc-card.tour', { timeout: 30000 });
 await page.click('.doc-card.tour');
 await page.waitForSelector('.tb-item[title="Play"]'); await sleep(1000);
 await page.screenshot({ path: `${out}/editor.png` });
