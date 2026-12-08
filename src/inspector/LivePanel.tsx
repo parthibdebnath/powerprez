@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SlideElement, Variable } from '../model/types';
-import { useEditor } from '../store/editor';
+import { toast, useEditor } from '../store/editor';
 import { Section, Row, PopUp, Segmented, Switch } from '../ui/controls';
 import { evalToken, parseNumber, splitFormat, tokensIn } from '../engine/formula';
 import { makeScope, live } from '../engine/live';
 import { useLiveVersion } from '../render/live';
-import { addVariable, deleteVariable, insertFormula, renameVariable, setAnswerField, setAnswerOptions, setVariableValue } from '../editor/liveValues';
+import { autoStep, sliderOf, snapRaw } from '../engine/slider';
+import { addVariable, deleteVariable, insertFormula, renameVariable, setAnswerField, setAnswerKind, setAnswerOptions, setSliderRange, setVariableValue } from '../editor/liveValues';
 import { textBodyOf } from './TextPanel';
 
 // Inspector: answer fields and formulas for the selected text box or shape.
@@ -32,6 +33,8 @@ export const NUMBER_FORMATS = [
   { value: '$#,##0.00', label: '$1,234.00' },
   { value: '0.#%', label: '12.5%' },
 ];
+
+const SLIDER_FORMATS = [{ value: '', label: 'Automatic' }, ...NUMBER_FORMATS.slice(1)];
 
 const RESULT_FORMATS = [
   { value: '', label: 'Automatic' },
@@ -73,6 +76,8 @@ export function LivePanel({ el }: { el: SlideElement }) {
   const input = el.input;
   const v = input ? vars.find((x) => x.id === input.varId) : undefined;
   const tokens = tokensIn(body.html);
+  const slider = sliderOf(input);
+  const number = (x: string, set: (n: number) => boolean) => { const n = parseNumber(x); if (n === null) { toast(`“${x.trim().slice(0, 24)}” isn’t a number.`); return false; } return set(n); };
 
   return (
     <>
@@ -88,22 +93,34 @@ export function LivePanel({ el }: { el: SlideElement }) {
                 : <button className="btn" onClick={() => setAnswerField(el, true)}>Reconnect</button>}
             </Row>
             <Row label="Kind">
-              <Segmented<string> value={input.kind} onChange={(k) => setAnswerOptions(el.id, { kind: k as 'number' | 'text' })}
-                options={[{ value: 'number', label: 'Number' }, { value: 'text', label: 'Text' }]} />
+              <Segmented<'number' | 'slider' | 'text'> value={slider ? 'slider' : input.kind} onChange={(k) => setAnswerKind(el, k)}
+                options={[{ value: 'number', label: 'Number' }, { value: 'slider', label: 'Slider' }, { value: 'text', label: 'Text' }]} />
             </Row>
+            {slider && (
+              <>
+                <Row label="Start"><CommitField value={String(slider.from)} onCommit={(x) => number(x, (n) => setSliderRange(el, { from: n }))} title="Value at the left end" /></Row>
+                <Row label="End"><CommitField value={String(slider.to)} onCommit={(x) => number(x, (n) => setSliderRange(el, { to: n }))} title="Value at the right end" /></Row>
+                <Row label="Step"><CommitField value={input.slider?.step != null ? String(slider.step) : ''} placeholder={`automatic (${autoStep(slider.from, slider.to)})`}
+                  onCommit={(x) => (x.trim() ? number(x, (n) => setSliderRange(el, { step: n })) : setSliderRange(el, { step: null }))} title="The slider stops at every step from the start, and at the end. Leave empty for a step that suits the range." /></Row>
+              </>
+            )}
             {input.kind === 'number' && (
               <Row label="Show As">
-                <PopUp<string> value={input.format || ''} options={NUMBER_FORMATS} onChange={(f) => setAnswerOptions(el.id, { format: f || undefined })} />
+                <PopUp<string> value={input.format || ''} options={slider ? SLIDER_FORMATS : NUMBER_FORMATS} onChange={(f) => setAnswerOptions(el.id, { format: f || undefined })} />
               </Row>
             )}
             {v && (
               <Row label="Preview">
-                <CommitField value={v.value} placeholder="while editing" onCommit={(x) => setVariableValue(v.id, x)} title="Used while you edit, so you can see how the slides will look. During the show, what you type is used." />
+                <CommitField value={v.value} placeholder="while editing" onCommit={(x) => {
+                  const y = slider && x.trim() ? snapRaw(slider, x) : x;
+                  if (y === null || y === v.value) return false;
+                  setVariableValue(v.id, y);
+                }} title="Used while you edit, so you can see how the slides will look. During the show, what you type is used." />
               </Row>
             )}
             <p className="insp-hint">
-              In the show, click it, press Tab{input.kind === 'number' ? ', or just start typing a number' : ''}. Enter keeps the answer, Esc undoes it.
-              The text here shows until something is typed. Use <code>{`{{ ${v?.name ?? 'name'} }}`}</code> in any text to show the answer.
+              {slider ? 'In the show, drag the slider, or just start typing a number. ' : <>In the show, click it, press Tab{input.kind === 'number' ? ', or just start typing a number' : ''}. Enter keeps the answer, Esc undoes it. </>}
+              The text here shows until {slider ? 'there’s an answer' : 'something is typed'}. Use <code>{`{{ ${v?.name ?? 'name'} }}`}</code> in any text to show the answer.
             </p>
           </>
         )}

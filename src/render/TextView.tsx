@@ -4,7 +4,8 @@ import { useFontEpoch } from './fontLoad';
 import { resolveColor, resolveFont } from '../model/util';
 import { useLiveHtml } from './live';
 
-const s0 = (a: string) => (a === 'center' ? 'center' : a === 'right' ? 'flex-end' : 'flex-start');
+/** Where a tight box's text sits when the box is wider than it. */
+export const alignSelf = (a: string) => (a === 'center' ? 'center' : a === 'right' ? 'flex-end' : 'flex-start');
 
 export function textBoxStyle(body: TextBody, w: number, h: number, inset?: [number, number, number, number]): CSSProperties {
   const [it, ir, ib, il] = inset || [0, 0, 0, 0];
@@ -96,7 +97,7 @@ export const TextView = memo(function TextView({ body, theme, w, h, inset, conte
   const changing = live || html !== body.html;
   // A box sized tightly around its text while editing: a live value that comes out longer or
   // shorter than the preview stays centred (or right-aligned) instead of hanging off the left.
-  if (changing && body.autofit === 'hug') boxStyle.alignItems = s0(body.style.align);
+  if (changing && body.autofit === 'hug') boxStyle.alignItems = alignSelf(body.style.align);
   return (
     <div className="tb-box" style={boxStyle}>
       <div

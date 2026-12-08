@@ -8,6 +8,7 @@ import { SlideView } from '../render/SlideView';
 import { textInset } from '../model/shapes';
 import { ElementView, TableView, elementBoxStyle, EditingTextCtx } from '../render/ElementView';
 import { TextEditor, setPendingCaret } from './TextEditor';
+import { fieldBody, sliderMinWidth, sliderOf } from '../engine/slider';
 import { TableCellEditor } from './TableCellEditor';
 import { resizeBox, snapTargets, snapMove, guidesFor, snapValue, HANDLE_DIR, type Handle, type Guide, type RBox } from './geometry';
 import { aabb, unionBox, boxesIntersect, rotatePt, clamp, type Box, type Pt } from '../model/util';
@@ -170,7 +171,7 @@ export function Canvas() {
   const textSig = useMemo(() => {
     if (!slide) return '';
     let sig = editingId || '';
-    const walk = (els: SlideElement[]) => { for (const e of els) { const t = fitBody(e); if (t) sig += `|${e.id}:${t.autofit}:${e.w}:${e.h}`; else if (e.type === 'group') walk(e.children); } };
+    const walk = (els: SlideElement[]) => { for (const e of els) { const t = fitBody(e); if (t) sig += `|${e.id}:${t.autofit}:${e.w}:${e.h}:${sliderOf(e.input) ? 's' : ''}`; else if (e.type === 'group') walk(e.children); } };
     walk(slide.elements);
     return sig;
   }, [slide, editingId]);
@@ -202,11 +203,11 @@ export function Canvas() {
         if (!node) continue;
         // a shape's text sits in an inset area (e.g. inside an oval): size the shape so that area fits
         const [it, ir, ib, il] = e.type === 'shape' ? textInset(e.shape) : [0, 0, 0, 0];
-        const [pt, pr, pb, pl] = t.padding;
+        const [pt, pr, pb, pl] = fieldBody(e)!.padding; // with room for a slider
         const hh = Math.ceil((node.offsetHeight + pt + pb) / Math.max(0.2, 1 - it - ib));
         let w = e.w, x = e.x;
         if (t.autofit === 'hug') {
-          w = Math.max(8, Math.ceil((node.offsetWidth + pl + pr) / Math.max(0.2, 1 - il - ir)));
+          w = Math.max(sliderOf(e.input) ? sliderMinWidth(t) : 8, Math.ceil((node.offsetWidth + pl + pr) / Math.max(0.2, 1 - il - ir)));
           // keep the side the text is aligned to where it was
           const a = t.style.align;
           x = a === 'center' ? e.x + (e.w - w) / 2 : a === 'right' ? e.x + e.w - w : e.x;

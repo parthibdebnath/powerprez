@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { SlideElement, TextBody, Theme } from '../model/types';
-import { textBoxStyle, textContentStyle } from '../render/TextView';
+import { alignSelf, textBoxStyle, textContentStyle } from '../render/TextView';
 import { textInset } from '../model/shapes';
+import { fieldBody, sliderOf } from '../engine/slider';
 import { elementTransform } from '../render/ElementView';
 import { updateElements, useEditor, findSlide, update } from '../store/editor';
 import { sanitizeHtml } from '../render/sanitize';
@@ -185,7 +186,7 @@ export function TextEditor({ el, body, theme }: Props) {
       const slide = st.deck && findSlide(st.deck, st.slideId);
       const cur = slide ? findDeep(slide.elements, id) : undefined;
       const topLevel = !!slide?.elements.some((e) => e.id === id);
-      if (cur?.type === 'text' && empty && !cur.placeholder && topLevel) {
+      if (cur?.type === 'text' && empty && !cur.placeholder && !sliderOf(cur.input) && topLevel) {
         update((d) => {
           const s = findSlide(d, st.slideId);
           if (s) { s.elements = s.elements.filter((e) => e.id !== id); s.animations = s.animations.filter((a) => a.elementId !== id); }
@@ -260,7 +261,9 @@ export function TextEditor({ el, body, theme }: Props) {
     } else document.execCommand('insertText', false, text);
   };
 
-  const box = textBoxStyle(body, el.w, el.h, inset);
+  const box = textBoxStyle(fieldBody(el) ?? body, el.w, el.h, inset);
+  // a tight box can be wider than its text when it has a slider: keep the text where it's shown
+  if (body.autofit === 'hug' && sliderOf(el.input)) box.alignItems = alignSelf(body.style.align);
   const content = textContentStyle(body, theme);
 
   return (

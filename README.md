@@ -33,6 +33,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - Presenter view mirrors all of it to the audience window.
 - **Audience answers and live values.** Ask the room, type in what they say, and let the slides do the maths. See [docs/LIVE-VALUES.md](docs/LIVE-VALUES.md).
   - Make any text box or shape an **answer field** (Format › Text › Audience Answer). During the show, click it, press Tab, or just start typing a number; Enter keeps it, Esc undoes it.
+  - Or make it a **slider** with your own start, end and step, and drag it during the show.
   - Any text can show and calculate with answers and fixed values: `{{ pctoff(guess, price) | 0.0% }}`, `{{ if(guess > price, "Too high!", "Too low!") }}`. The inspector's formula builder writes these for you, and the editor previews them with sample values.
   - Everything updates as you type, including slides already built ahead and Morphs. The presenter view has an Answers panel and sends answers to the audience window keystroke by keystroke.
   - Answers survive an accidental Esc, a reload or a crash (kept 12 hours); starting from the first slide begins afresh.
@@ -126,6 +127,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `offline-cold.mjs` | The whole app is stored on the first visit: editor, slideshow and shared-link viewer open offline |
 | `flaky-share.mjs <deck.pprez>` | A shared link on a failing network: every download fails at first, then the network drops; every picture and video must still show on every slide |
 | `live-values.mjs` | Answer fields and live values end to end: typing straight away, Enter, Esc, a bad number, clicking away, later slides and Morphs updating, restarts keeping or clearing answers, presenter view → audience window |
+| `slider.mjs [outdir] [baseURL]` | Answer fields with a slider: inspector settings, dragging by mouse and touch, typing, Esc, turned / flipped / grouped / oval / glass boxes, self-sizing boxes, Morph, presenter view → audience window, slow CPU, safe mode |
 | `glass-shift.mjs` | A liquid-glass lens shows what lies beneath it in the same place at different screen sizes and pixel densities (editor and slideshow) |
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
 | `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes (glass ones too), typing, font changes, anchoring |

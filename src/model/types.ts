@@ -123,14 +123,19 @@ export interface Variable {
   value: string;
 }
 
-/** Makes a text box or shape an answer field: during the show, click it (or just start typing) to fill it in. */
+/** Makes a text box or shape an answer field: during the show, click it (or just start typing, or drag its slider) to fill it in. */
 export interface InputField {
   /** The Variable it fills. */
   varId: ID;
   kind: 'number' | 'text';
   /** How an entered number is shown in the field (e.g. "$#,##0.00"); empty = as typed. */
   format?: string;
+  /** Number fields: a slider under the text, to drag instead of typing (see src/engine/slider.ts). */
+  slider?: SliderRange | null;
 }
+
+/** Values at the left and right end of a slider (the start may be the larger one). No step = a suitable one. */
+export interface SliderRange { from: number; to: number; step?: number }
 
 /**
  * Click action. `slide` may point at a skipped (hidden) slide, which is how branches are

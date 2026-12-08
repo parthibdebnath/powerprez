@@ -1,5 +1,5 @@
-import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Slide, SlideElement, Theme, MorphMode, ShapeElement, ImageElement, LineElement, ChartElement, TextBody, Fill, Shadow } from '../model/types';
+import { createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Slide, SlideElement, Theme, MorphMode, ShapeElement, ImageElement, LineElement, ChartElement, TextBody, TextElement, Fill, Shadow } from '../model/types';
 import { matchElements, textOf, textOverlap } from './match';
 import {
   boxOf, lerpBox, boxTransform, paintOf, paintsCompatible, alignPaints, lerpPaint, strokeOf, lerpStroke,
@@ -14,6 +14,8 @@ import { TextView } from '../render/TextView';
 import { SlideBackground, slideBackground, themeVars } from '../render/SlideView';
 import { dashArray, linearEndpoints } from '../render/fill';
 import { lerp, clamp, mixColor, resolveColor, parseColor, aabb, type Box } from '../model/util';
+import { fieldBody, insetOf, knobFrac, sliderLayout, sliderOf, type SliderLayout } from './slider';
+import { SliderLabels, SliderTrack, sliderLook } from '../render/Slider';
 import { ownTextBlock } from '../render/ownText';
 import { LiveCtx, shownElement, type LiveScope } from '../render/live';
 
@@ -62,8 +64,8 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 // ---------------- Text helpers ----------------
 
 function textBodyOf(e: SlideElement): { body: TextBody; inset: [number, number, number, number] } | null {
-  if (e.type === 'text') return htmlToHasText(e.text.html) ? { body: e.text, inset: [0, 0, 0, 0] } : null;
-  if (e.type === 'shape' && e.text && htmlToHasText(e.text.html)) return { body: e.text, inset: textInset(e.shape) };
+  if (e.type === 'text') return htmlToHasText(e.text.html) ? { body: fieldBody(e)!, inset: [0, 0, 0, 0] } : null;
+  if (e.type === 'shape' && e.text && htmlToHasText(e.text.html)) return { body: fieldBody(e)!, inset: textInset(e.shape) };
   return null;
 }
 function htmlToHasText(html: string) { return /[^\s]/.test(html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ')); }
@@ -534,6 +536,8 @@ function lerpShadowEl(a: Shadow | null | undefined, b: Shadow | null | undefined
   return sh && parseColor(sh.color)[3] > 0.003 ? sh : null;
 }
 
+const textish = (e: SlideElement) => e.type === 'shape' || e.type === 'text';
+
 /** A matched pair. */
 const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideElement; b: SlideElement; tokenText: boolean } & Ctx) {
   const ref = useRef<HTMLDivElement>(null);
@@ -543,7 +547,6 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
   const bA = useMemo(() => boxOf(a), [a]), bB = useMemo(() => boxOf(b), [b]);
 
   const ga = geomOf(a), gb = geomOf(b);
-  const textish = (e: SlideElement) => e.type === 'shape' || e.type === 'text';
   let content: 'text' | 'image' | 'reactive' | 'generic' | 'none' = 'none';
   if (textish(a) && textish(b)) content = tokenText ? 'none' : 'text';
   else if (a.type === 'image' && b.type === 'image' && a.assetId === b.assetId && (a.mask || null) === (b.mask || null)) content = 'image';
@@ -601,6 +604,52 @@ const PairItem = memo(function PairItem({ a, b, theme, tokenText }: { a: SlideEl
       {content === 'generic' && <GenericLayers a={a} b={b} theme={theme} single={genericSingle} frameRef={contentFrame} />}
       {tokenText && <div ref={markerA} className="mo-layer" style={{ width: a.w, height: a.h }}><MarkerLayer el={a} theme={theme} /></div>}
       {tokenText && <div ref={markerB} className="mo-layer" style={{ width: b.w, height: b.h }}><MarkerLayer el={b} theme={theme} /></div>}
+    </div>
+  );
+});
+
+// ---------------- Sliders of answer fields ----------------
+
+type SliderEl = TextElement | ShapeElement;
+const hasSlider = (e: SlideElement | null): e is SliderEl => !!e && (e.type === 'text' || e.type === 'shape') && !!e.text && !!sliderOf(e.input);
+
+/** The slider of a matched pair (or of a lone glass shape): moves, resizes and slides its knob along
+ *  with its box; one that only one side has fades. */
+const SliderMorph = memo(function SliderMorph({ a, b, theme }: { a: SlideElement | null; b: SlideElement | null; theme: Theme }) {
+  const live = useContext(LiveCtx);
+  const ref = useRef<HTMLDivElement>(null);
+  const [e, setE] = useState(0);
+  const A = (a ?? b)!, B = (b ?? a)!;
+  const bA = useMemo(() => boxOf(A), [A]), bB = useMemo(() => boxOf(B), [B]);
+  const sA = hasSlider(a) ? a : null, sB = hasSlider(b) ? b : null;
+  const plan = useMemo(() => {
+    const side = (el: SliderEl) => ({ look: sliderLook(el, theme, sliderLayout(el.text!, el.w, el.h, insetOf(el))), frac: knobFrac(sliderOf(el.input)!, live?.raw(el.input!.varId)) });
+    const from = (sA ?? sB)!, to = (sB ?? sA)!;
+    const at = (el: SliderEl, box: SlideElement) => sliderLayout(el.text!, box.w, box.h, insetOf(el));
+    const pA = side(from), pB = side(to);
+    return { pA, pB, lA: at(from, A), lB: at(to, B), same: sameJson(pA.look, pB.look) };
+  }, [A, B, sA, sB, theme, live]);
+  useFrame((k, p) => {
+    const n = ref.current;
+    if (!n) return;
+    const s = lerpBox(bA, bB, k);
+    n.style.transform = boxTransform({ ...s, sx: Math.abs(s.sx), sy: Math.abs(s.sy) }); // narrows with a box that flips, never mirrored
+    n.style.width = s.w + 'px'; n.style.height = s.h + 'px';
+    const seen = !a ? smooth(fadeIn(p)) : !b ? smooth(fadeOut(p)) : !sA ? cross(k) : !sB ? 1 - cross(k) : 1;
+    n.style.opacity = String(s.opacity * seen);
+    setE(k);
+  });
+  const { pA, pB, lA, lB, same } = plan;
+  const l = {} as SliderLayout;
+  for (const k of Object.keys(lA) as (keyof SliderLayout)[]) l[k] = lerp(lA[k], lB[k], e);
+  const size = (x: typeof pA.look) => ({ ...x, fromSize: lerp(pA.look.fromSize, pB.look.fromSize, e), toSize: lerp(pA.look.toSize, pB.look.toSize, e) });
+  return (
+    <div ref={ref} className="mo-item mo-slider">
+      <svg width="100%" height="100%" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
+        <SliderTrack l={l} frac={lerp(pA.frac, pB.frac, e)} track={mixColor(pA.look.track, pB.look.track, e)} fill={mixColor(pA.look.fill, pB.look.fill, e)} />
+        <SliderLabels l={l} look={size(pA.look)} opacity={same ? 1 : 1 - cross(e)} />
+        {!same && <SliderLabels l={l} look={size(pB.look)} opacity={cross(e)} />}
+      </svg>
     </div>
   );
 });
@@ -698,6 +747,20 @@ const GlassMorphItem = memo(function GlassMorphItem({ a, b, theme, width, height
       )}
     </div>
   );
+});
+
+/** The text of a glass shape (the lens itself draws none), unless its words travel on their own. */
+const LensText = memo(function LensText({ a, b, theme }: { a: ShapeElement | null; b: ShapeElement | null; theme: Theme }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const textFrame = useRef<((s: BoxState, e: number) => void) | null>(null);
+  const A = (a ?? b)!, B = (b ?? a)!;
+  const bA = useMemo(() => boxOf(A), [A]), bB = useMemo(() => boxOf(B), [B]);
+  useFrame((e, p) => {
+    const s = lerpBox(bA, bB, e);
+    if (ref.current) ref.current.style.opacity = String(s.opacity * (!a ? smooth(fadeIn(p)) : !b ? smooth(fadeOut(p)) : 1));
+    textFrame.current?.(s, e);
+  });
+  return <div ref={ref} className="mo-item"><TextLayers a={A} b={B} theme={theme} frameRef={textFrame} /></div>;
 });
 
 /** Axis-aligned area a stage item covers during the transition (for "is it under the lens?"). */
@@ -955,7 +1018,11 @@ export function MorphStage(props: MorphStageProps) {
   if (plan) {
     const plain = (it: Item, key: string) => {
       switch (it.kind) {
-        case 'pair': return <PairItem key={key} a={it.a} b={it.b} theme={theme} tokenText={it.tokenText} />;
+        case 'pair': {
+          const pair = <PairItem key={key} a={it.a} b={it.b} theme={theme} tokenText={it.tokenText} />;
+          // (objects of two different kinds are drawn whole by PairItem, sliders included)
+          return textish(it.a) && textish(it.b) && (hasSlider(it.a) || hasSlider(it.b)) ? <Fragment key={key}>{pair}<SliderMorph a={it.a} b={it.b} theme={theme} /></Fragment> : pair;
+        }
         case 'out': return <FadeItem key={key} el={it.a} dir="out" theme={theme} hideText={it.tokenText} />;
         case 'in': return <FadeItem key={key} el={it.b} dir="in" theme={theme} hideText={it.tokenText} />;
         case 'tokens': return <TokenItem key={key} list={it.list} />;
@@ -972,7 +1039,10 @@ export function MorphStage(props: MorphStageProps) {
       // (a pair where only one side is glass still morphs its box; the glass settings come from the glass side)
       const sa = ga?.type === 'shape' ? ga : null, sb = gb?.type === 'shape' ? gb : null;
       if ((ga && !sa) || (gb && !sb)) return plain(it, it.key);
-      return <GlassMorphItem key={it.key} a={sa} b={sb} theme={theme} width={width} height={height} below={below} />;
+      const lens = <GlassMorphItem key={it.key} a={sa} b={sb} theme={theme} width={width} height={height} below={below} />;
+      const words = it.kind !== 'tokens' && !it.tokenText && ((sa && textBodyOf(sa)) || (sb && textBodyOf(sb)));
+      const slides = hasSlider(sa) || hasSlider(sb);
+      return words || slides ? <Fragment key={it.key}>{lens}{words && <LensText a={sa} b={sb} theme={theme} />}{slides && <SliderMorph a={sa} b={sb} theme={theme} />}</Fragment> : lens;
     });
   }
 

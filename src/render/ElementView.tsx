@@ -12,6 +12,8 @@ import { useAssetUrl } from './useAsset';
 import { GlassView } from './Glass';
 import { LiveCtx, useLiveHtml, useShownElement } from './live';
 import { AnswerField } from './AnswerField';
+import { FieldSlider } from './Slider';
+import { fieldBody, sliderOf } from '../engine/slider';
 
 export type RenderMode = 'edit' | 'thumb' | 'present';
 
@@ -95,7 +97,8 @@ const ShapeView = memo(function ShapeView({ el, theme, hideText }: { el: ShapeEl
   if (el.glass) return (
     <>
       <GlassView el={el} d={d} theme={theme} evenodd={EVENODD.has(el.shape)} />
-      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} live={!!el.input} /></FlipFix>}
+      {el.text && !hideText && <FlipFix el={el}><TextView body={fieldBody(el)!} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} live={!!el.input} /></FlipFix>}
+      {el.text && sliderOf(el.input) && <FlipFix el={el}><FieldSlider el={el} theme={theme} /></FlipFix>}
     </>
   );
   return (
@@ -113,13 +116,14 @@ const ShapeView = memo(function ShapeView({ el, theme, hideText }: { el: ShapeEl
           strokeLinejoin="round"
         />
       </svg>
-      {el.text && !hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} live={!!el.input} /></FlipFix>}
+      {el.text && !hideText && <FlipFix el={el}><TextView body={fieldBody(el)!} theme={theme} w={el.w} h={el.h} inset={textInset(el.shape)} live={!!el.input} /></FlipFix>}
+      {el.text && sliderOf(el.input) && <FlipFix el={el}><FieldSlider el={el} theme={theme} /></FlipFix>}
     </>
   );
 });
 
 /** Text should not be mirrored when a shape is flipped. */
-function FlipFix({ el, children }: { el: SlideElement; children: ReactNode }) {
+export function FlipFix({ el, children }: { el: Pick<SlideElement, 'flipH' | 'flipV'>; children: ReactNode }) {
   if (!el.flipH && !el.flipV) return <>{children}</>;
   return <div style={{ position: 'absolute', inset: 0, transform: `scale(${el.flipH ? -1 : 1},${el.flipV ? -1 : 1})` }}>{children}</div>;
 }
@@ -129,7 +133,8 @@ const TextBoxView = memo(function TextBoxView({ el, theme, hideText }: { el: Tex
   return (
     <>
       {hasBg && <div style={{ position: 'absolute', inset: 0, ...fillCss(el.fill, theme), ...strokeCss(el.stroke, theme), boxShadow: shadowBox(el.shadow, theme) }} />}
-      {!hideText && <FlipFix el={el}><TextView body={el.text} theme={theme} w={el.w} h={el.h} textShadow={!hasBg ? shadowText(el.shadow, theme) : undefined} live={!!el.input} /></FlipFix>}
+      {!hideText && <FlipFix el={el}><TextView body={fieldBody(el)!} theme={theme} w={el.w} h={el.h} textShadow={!hasBg ? shadowText(el.shadow, theme) : undefined} live={!!el.input} /></FlipFix>}
+      {sliderOf(el.input) && <FlipFix el={el}><FieldSlider el={el} theme={theme} /></FlipFix>}
     </>
   );
 });

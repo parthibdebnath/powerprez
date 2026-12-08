@@ -1,10 +1,12 @@
-import type { Deck, ID, InputField, SlideElement, TextBody, Variable } from '../model/types';
+import type { Deck, ID, InputField, SlideElement, SliderRange, TextBody, Variable } from '../model/types';
 import type { Draft } from 'immer';
 import { update, updateElements, useEditor, toast } from '../store/editor';
 import { cleanName, namesIn, renameInHtml, tokensIn, NAME_RE, RESERVED } from '../engine/formula';
 import { uid } from '../model/util';
+import { defaultRange, fieldBody, insetOf, rangeProblem, sliderOf, sliderRoom, snapRaw } from '../engine/slider';
 import { getActiveEditor, execFormat } from './TextEditor';
 import { textBody } from '../model/defaults';
+import { findDeep } from '../model/groupGeom';
 
 // Live values in the editor: named values, answer fields, and formulas in text.
 
@@ -109,7 +111,8 @@ export function setAnswerField(el: SlideElement, on: boolean) {
     return;
   }
   const varId = el.input?.varId;
-  updateElements([el.id], (e) => { e.input = null; });
+  const shrink = roomFor(el, false);
+  updateElements([el.id], (e) => { e.input = null; if (shrink) e.h = Math.max(20, e.h + shrink); });
   if (!varId) return;
   // forget the value too, unless something else still uses it
   const after = useEditor.getState().deck!;
@@ -123,6 +126,61 @@ export function setAnswerField(el: SlideElement, on: boolean) {
 
 export function setAnswerOptions(elId: ID, p: Partial<InputField>) {
   updateElements([elId], (e) => { if (e.input) Object.assign(e.input, p); }, { key: 'answer:' + elId });
+}
+
+// ---------- Sliders ----------
+
+/** Ranges of sliders turned off this session, to bring back when they're turned on again. */
+const lastRange = new Map<string, SliderRange>();
+
+/** Change an answer field and keep its preview a value its slider can have, as one undo step. */
+function updateField(id: ID, fn: (e: SlideElement) => void) {
+  const { slideId } = useEditor.getState();
+  update((d) => {
+    const s = d.slides.find((x) => x.id === slideId);
+    const e = s && findDeep(s.elements as SlideElement[], id);
+    if (!e?.input) return;
+    fn(e);
+    const v = d.variables?.find((x) => x.id === e.input!.varId), spec = sliderOf(e.input);
+    if (v && spec) v.value = snapRaw(spec, v.value) ?? '';
+  });
+}
+
+/** How much taller (or shorter) a box with a fixed size gets with or without a slider, so its text keeps its room. */
+function roomFor(el: SlideElement, slider: boolean): number {
+  const body = el.type === 'text' || el.type === 'shape' ? el.text : null;
+  if (!body || body.autofit === 'resize' || body.autofit === 'hug' || slider === !!sliderOf(el.input)) return 0;
+  const [it, , ib] = insetOf(el);
+  return (slider ? sliderRoom(body) : body.padding[2] - fieldBody(el)!.padding[2]) / Math.max(0.2, 1 - it - ib);
+}
+
+/** How an answer is given: typed as a number, with a slider (typing works too), or typed as text. */
+export function setAnswerKind(el: SlideElement, to: 'number' | 'slider' | 'text') {
+  const had = sliderOf(el.input);
+  if (!el.input || (to === 'slider') === !!had && el.input.kind === (to === 'text' ? 'text' : 'number')) return;
+  const { docId, deck } = useEditor.getState();
+  const key = `${docId}:${el.id}`;
+  if (had) lastRange.set(key, { ...el.input.slider! });
+  const preview = deck?.variables?.find((v) => v.id === el.input!.varId)?.value ?? '';
+  const grow = roomFor(el, to === 'slider');
+  updateField(el.id, (e) => {
+    e.h = Math.max(20, e.h + grow);
+    e.input!.kind = to === 'text' ? 'text' : 'number';
+    e.input!.slider = to === 'slider' ? { ...(lastRange.get(key) ?? defaultRange(preview)) } : null;
+  });
+}
+
+/** Change a slider's start, end or step (null = automatic). False when the result can't be used. */
+export function setSliderRange(el: SlideElement, p: { from?: number; to?: number; step?: number | null }): boolean {
+  const cur = el.input?.slider;
+  if (!cur) return false;
+  const next: SliderRange = { from: p.from ?? cur.from, to: p.to ?? cur.to };
+  const step = p.step === undefined ? cur.step : p.step;
+  if (step != null) next.step = step;
+  const problem = rangeProblem(next);
+  if (problem) { toast(problem); return false; }
+  updateField(el.id, (e) => { e.input!.slider = next; });
+  return true;
 }
 
 /** Put a formula into a text: at the caret while editing it, otherwise as a new last line. */

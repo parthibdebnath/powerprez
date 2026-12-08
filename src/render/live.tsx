@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNod
 import type { Deck, InputField, SlideElement, TextBody } from '../model/types';
 import { formatValue, hasTokens, parseNumber, resolveHtml, type Scope } from '../engine/formula';
 import { inputFields, live, makeScope } from '../engine/live';
+import { sliderOf, sliderText } from '../engine/slider';
 
 /** How text with formulas is shown here: with previews (editor) or with the show's answers. */
 export interface LiveScope {
@@ -11,6 +12,8 @@ export interface LiveScope {
   canEdit: boolean;
   inputs: Map<string, unknown>;
   varName: (id: string) => string | undefined;
+  /** A value as entered (show) or its preview (editor), by id. */
+  raw: (id: string) => string | undefined;
 }
 
 /** No provider (home screen cards…): formulas are left as written. */
@@ -32,7 +35,7 @@ export function LiveProvider({ deck, show, canEdit = false, children }: { deck: 
   const value = useMemo<LiveScope>(() => {
     const list = vars || [];
     const names = new Map(list.map((v) => [v.id, v.name]));
-    return { show, canEdit, inputs, scope: makeScope(list, show, inputs), varName: (id) => names.get(id) };
+    return { show, canEdit, inputs, scope: makeScope(list, show, inputs), varName: (id) => names.get(id), raw: show ? live.get : (id) => list.find((v) => v.id === id)?.value };
   }, [vars, show, canEdit, sig]); // eslint-disable-line
   return <LiveCtx.Provider value={value}>{children}</LiveCtx.Provider>;
 }
@@ -49,6 +52,8 @@ export function useLiveHtml(html: string): string {
 
 /** What an answer field shows for a value: the number in the field's format, or the text as typed. */
 export function shownAnswer(input: InputField, raw: string): string {
+  const slider = sliderOf(input);
+  if (slider) { const n = parseNumber(raw); return n === null ? raw : sliderText(slider, n, input.format); }
   if (input.kind === 'number' && input.format) {
     const n = parseNumber(raw);
     if (n !== null) return formatValue(n, input.format);
@@ -79,6 +84,8 @@ export function useShownElement<T extends SlideElement>(el: T): T {
 export function withAnswer<T extends SlideElement>(el: T, input: InputField, raw: string): T {
   const body: TextBody | null = el.type === 'text' ? el.text : el.type === 'shape' ? el.text : null;
   if (!body) return el;
+  // a slider's text can show the answer itself ("{{ guess }} people"), so it stays
+  if (hasTokens(body.html) && sliderOf(input)) return el;
   return { ...el, text: { ...body, html: answerHtml(body.html, shownAnswer(input, raw)) } };
 }
 

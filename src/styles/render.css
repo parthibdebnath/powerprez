@@ -88,4 +88,8 @@
 .live-input.bad { animation: lv-shake .36s cubic-bezier(.36,.07,.19,.97); color: #ff453a !important; }
 @keyframes lv-shake { 10%, 90% { transform: translateX(-3px); } 20%, 80% { transform: translateX(6px); } 30%, 50%, 70% { transform: translateX(-10px); } 40%, 60% { transform: translateX(10px); } }
 .player-live .live-field:not(.editing):hover { box-shadow: inset 0 0 0 3px rgba(10,132,255,.45); border-radius: 6px; }
+/* (touch-action: dragging a slider on a touch screen mustn't scroll or zoom the page) */
+.live-slider { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.live-slider:active { cursor: grabbing; }
+.player-live .live-field:not(.editing):has(.live-slider:hover) { box-shadow: none; }
 .live-field.editing { box-shadow: inset 0 -4px 0 rgba(10,132,255,.75); }

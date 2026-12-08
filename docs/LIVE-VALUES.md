@@ -18,6 +18,25 @@ things out from it, like how far a guess was from the real price.
 4. Present. On slide 1, type the number (no need to click first) and press **Enter**. Slide 2
    shows the answer.
 
+## Sliders
+
+An answer field can be a slider instead of only a box to type in. In **Format › Text › Audience
+Answer**, set **Kind: Slider**. It appears under the text, in the same text box or shape.
+
+- **Start** and **End** are the values at the left and right end. Write them however you like
+  (`0`, `$5,000`, `2m`, `-20`). The start can be the larger one, for a slider that runs downwards.
+- **Step** is how far apart its stops are. Left empty, it suits the range: 1 for 0–100, 0.01 for
+  0–1, 10,000 for 0–1,000,000. The end can always be reached, even if the steps don't come out even.
+- **Show As** sets how the answer and both ends are written (`$1,234`).
+- The text (say, `What does it cost?`) shows until there's an answer, then the number takes its place. To
+  keep your own words, put the value in them: `{{ guess ?? "How many" }} people`.
+
+During the show, drag the knob or click anywhere on the track. Everything that uses the value follows
+along. Let go anywhere: the show doesn't move on, and → works straight away. **Esc** while dragging
+puts the slider back. You can also type an exact number, as in any number field. It goes to the
+nearest stop, and **↑ ↓** while typing move one stop (ten with **Shift**). Until it's touched, the knob
+waits at the start and there's no answer yet. Click the knob to answer with the start value itself.
+
 ## During the show
 
 | Do | What happens |
@@ -29,9 +48,9 @@ things out from it, like how far a guess was from the real price.
 | Click elsewhere | Keep the answer, without moving on |
 | A number field given `abc` | Shakes and stays open, so nothing wrong is shown |
 
-- Everything that uses the answer updates as you type, on this slide and the ones after it,
+- Everything that uses the answer updates as you type or drag, on this slide and the ones after it,
   including slides already prepared ahead and Morph transitions.
-- **Presenter view** has an **Answers** panel listing every answer field, so you can type there
+- **Presenter view** has an **Answers** panel listing every answer field, so you can type (or slide) there
   on the laptop or fix a typo later. The audience window updates keystroke by keystroke, and an
   audience window that's reloaded gets the answers back.
 - Until an answer is typed, anything that needs it shows **—**. To show something else, write
