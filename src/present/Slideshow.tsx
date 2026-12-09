@@ -96,12 +96,14 @@ interface Props {
   start: number;
   presenter?: boolean;
   onExit: () => void;
+  /** Told each slide the show moves to, so the page can carry on from there afterwards. */
+  onIndex?: (index: number) => void;
   /** URL to open for the audience window in presenter mode. */
   audienceUrl?: string;
   channelId?: string;
 }
 
-export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUrl, channelId }: Props) {
+export function Slideshow({ deck: deckProp, start, presenter, onExit, onIndex, audienceUrl, channelId }: Props) {
   useWakeLock();
   const storeDeck = useEditor((s) => s.deck);
   const docId = useEditor((s) => s.docId);
@@ -129,6 +131,9 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
     live.open(deck.id, { fresh: start <= Math.max(0, first) });
     return 0;
   });
+  const onIndexRef = useRef(onIndex);
+  onIndexRef.current = onIndex;
+  useEffect(() => { if (state) onIndexRef.current?.(state.index); }, [state?.index]); // eslint-disable-line
   const toggleFs = () => { manualFs.current = true; if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); };
 
   useEffect(() => {
@@ -163,15 +168,22 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
     };
     // What was full screen last: the page, or a video on it (its own full-screen button).
     let fsEl: Element | null = document.fullscreenElement;
+    // A video's own full screen ending can take the page out a moment later, or (Safari's native
+    // video player) without ever showing up as the full-screen element: remember when one was seen.
+    let mediaFsAt = -1e9;
+    const onMediaFs = (e: Event) => { const t = e.target as Element | null; if (t && t !== document.documentElement && (t.tagName === 'VIDEO' || t.tagName === 'IFRAME')) mediaFsAt = performance.now(); };
+    const inVideo = () => { const a = document.activeElement; return !!a && (a.tagName === 'IFRAME' || a.tagName === 'VIDEO'); };
     const onFs = () => {
       const now = !!document.fullscreenElement;
       const was = fsEl;
       fsEl = document.fullscreenElement;
+      if (fsEl && fsEl !== document.documentElement) mediaFsAt = performance.now();
+      if (was && was !== document.documentElement) mediaFsAt = performance.now();
       setFs(now);
       if (now) { lockEsc(); manualFs.current = false; return; }
       const wasLocked = escLocked;
       escLocked = false;
-      if (was && was !== document.documentElement && !manualFs.current && !presenterMode) {
+      if ((inVideo() || performance.now() - mediaFsAt < 4000) && !manualFs.current && !presenterMode) {
         // A video (a YouTube player, or a video's own controls) left full screen and the browser took
         // the page out with it: carry on with the show, full screen again (or at the next click or key).
         wantFs = true;
@@ -188,12 +200,14 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       manualFs.current = false;
     };
     document.addEventListener('fullscreenchange', onFs);
+    for (const ev of ['webkitbeginfullscreen', 'webkitendfullscreen', 'webkitfullscreenchange']) document.addEventListener(ev, onMediaFs, true);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('blur', away);
     window.addEventListener('pointerdown', restore, true);
     window.addEventListener('keydown', restore, true);
     return () => {
       document.removeEventListener('fullscreenchange', onFs);
+      for (const ev of ['webkitbeginfullscreen', 'webkitendfullscreen', 'webkitfullscreenchange']) document.removeEventListener(ev, onMediaFs, true);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('blur', away);
       window.removeEventListener('pointerdown', restore, true);

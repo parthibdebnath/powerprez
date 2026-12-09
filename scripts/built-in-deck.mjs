@@ -31,7 +31,7 @@ if (thumb) {
 }
 const head = await page.evaluate(() => ({ title: document.title, buttons: [...document.querySelectorAll('.pub-actions button')].map((b) => b.textContent.trim() || b.getAttribute('aria-label')) }));
 check(!head.buttons.some((b) => /download|edit/i.test(b)), 'no Download or Edit button', head);
-const total = await page.$eval('.pub-hint', (n) => Number((/(\d+) slides/.exec(n.textContent) || [])[1]));
+const total = await page.$eval('.pub-goto', (n) => Number((/of (\d+)/.exec(n.textContent) || [])[1]));
 // Step through the whole show: every picture on each slide must load.
 const broken = new Set();
 let steps = 0;
@@ -44,6 +44,30 @@ for (; steps < 400; steps++) {
 check(!broken.size, 'every picture loads', [...broken]);
 check(!bad.length, 'no missing files', bad);
 console.log(`     stepped ${steps} times through ${total} slides`);
+// The slide box: jump to a slide, present from there, come back to the same place
+{
+  const q = await browser.newPage(); await q.setViewport({ width: 1440, height: 900 });
+  q.on('pageerror', (e) => errs.push('[goto] ' + e.message));
+  await q.goto(new URL(`p/${id}`, base).href, { waitUntil: 'networkidle0' });
+  await q.waitForSelector('.pub-frame .player-stage', { timeout: 60000 }); await sleep(1000);
+  const box = () => q.$eval('.pub-goto input', (i) => i.value);
+  check(await box() === '1', 'the slide box starts at 1', await box());
+  const n = Math.min(total, 12);
+  await q.click('.pub-goto input'); await q.keyboard.type(String(n)); await q.keyboard.press('Enter'); await sleep(1500);
+  check(await box() === String(n), `typing ${n} and Return goes to slide ${n}`, await box());
+  await q.keyboard.press('ArrowRight'); await sleep(300); await q.keyboard.press('ArrowRight'); await sleep(1500);
+  const here = Number(await box());
+  check(here > n, 'arrow keys still move on after using the box', here);
+  await q.click('.pub-actions .btn.primary'); await sleep(1500);
+  const showSlide = await q.evaluate(() => document.querySelector('.slideshow .player-stage')?.getAttribute('data-slide-index'));
+  await q.keyboard.press('ArrowRight'); await sleep(300); await q.keyboard.press('ArrowRight'); await sleep(1500);
+  await q.keyboard.press('Escape'); await sleep(1200);
+  const after = Number(await box());
+  check(!(await q.$('.slideshow')) && after >= here, 'the show starts where you were and you come back where it ended, not to slide 1', { here, after, showSlide });
+  await q.click('.pub-goto input'); await q.keyboard.type('999'); await q.keyboard.press('Enter'); await sleep(1500);
+  check(await box() === String(total), 'a number past the end goes to the last slide', await box());
+  await q.close();
+}
 // A fresh visitor opening the link directly, presenting full screen
 const ctx = await browser.createBrowserContext();
 const v = await ctx.newPage(); await v.setViewport({ width: 1280, height: 800 });

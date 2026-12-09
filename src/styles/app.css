@@ -318,6 +318,9 @@
 .pub-fs { position: absolute; right: 10px; bottom: 10px; width: 32px; height: 32px; border-radius: 8px; border: 0; background: rgba(0,0,0,.45); color: #fff; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .2s; }
 .pub-frame:hover .pub-fs { opacity: 1; }
 .pub-hint { font-size: 12px; color: var(--label-2); }
+.pub-hint { display: flex; align-items: center; gap: 6px; }
+.pub-goto { display: inline-flex; align-items: center; gap: 5px; }
+.pub-goto .field { width: 46px; height: 22px; padding: 0 6px; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* ==========================================================================
    Share sheet / shortcuts

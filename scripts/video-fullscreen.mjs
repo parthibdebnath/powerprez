@@ -59,6 +59,29 @@ check(s.show && asked > 0, 'a video leaving full screen with the page keeps the 
 await page.keyboard.press('ArrowRight'); await sleep(1500);
 check(await page.$('.slideshow'), 'the show still moves on afterwards', null);
 
+// Browsers that don't let the show keep Esc (Safari, Firefox): the video's exit reaches the page as
+// the page leaving full screen, a moment later and with the video still focused.
+await page.evaluate(() => {
+  if (navigator.keyboard) navigator.keyboard.lock = () => Promise.reject(new Error('not supported'));
+  const vid = document.querySelector('.slideshow iframe');
+  vid.setAttribute('tabindex', '0'); vid.focus();
+  let el = vid;
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => el });
+  document.dispatchEvent(new Event('fullscreenchange'));
+  el = document.documentElement; document.dispatchEvent(new Event('fullscreenchange'));
+});
+await sleep(1500);
+await page.evaluate(() => {
+  let el = null;
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => el });
+  document.dispatchEvent(new Event('fullscreenchange'));
+  delete document.fullscreenElement;
+  document.activeElement?.blur();
+});
+await sleep(800);
+await page.keyboard.press('ArrowLeft'); await sleep(1500);
+check(!!(await page.$('.slideshow')), 'without the Esc lock, a video leaving full screen with the page still keeps the show going', await state());
+
 // A real Esc on the slide still ends the show
 await page.keyboard.press('Escape'); await sleep(800);
 check(!(await page.$('.slideshow')), 'Esc on the slide still ends the show', await state());
