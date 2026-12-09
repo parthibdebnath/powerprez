@@ -140,6 +140,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `audit.mjs` | Bugs that lost or changed work: text leaking into a duplicated slide, Undo while typing, leaving right after a change, grouping, quick drags, copies of interactive objects, find & replace, auto-advance behind a black screen |
 | `spotlight.mjs [outdir] [baseURL]` | Spotlight effect: fast moves between spotlighted objects, clicks, tooltips and builds always end with every object back at its own opacity |
 | `morph-simple.mjs [outdir] [baseURL]` | Morph by Simple: text is never split, unrelated text fades, the same text moves and grows as one |
+| `morph-dash.mjs [outdir] [baseURL]` | A dash in the same place on both slides stays put through a Morph in every mode, including shrunk text, mixed sizes, theme fonts and line shapes |
 | `morph-text-perf.mjs [throttle]` | Frame times of a letter-by-letter Morph on a long paragraph |
 | `cloud-sync.mjs` | Cloud library with two simulated devices: create, autosave, encryption at rest, sign-in elsewhere, media, live updates, offline edits, conflicts, deletions |
 | `interactive.mjs`, `presenter-interactive.mjs` | Hover/click effects, zoom links into skipped slides, Back and return-at-end, new builds, presenter → audience mirroring |

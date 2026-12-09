@@ -112,9 +112,13 @@ function measureTokens(root: HTMLElement, elId: string, mode: MorphMode, W: numb
     let st = styleCache.get(parent);
     if (!st) {
       const cs = getComputedStyle(parent);
-      const zoom = Number((cs as unknown as { zoom: string }).zoom) || 1;
+      // Shrink-to-fit zooms the whole text block; a paragraph inside it still reports zoom 1
+      // and its unzoomed sizes, so multiply every zoom from here up to the block.
+      let zoom = 1;
+      for (let e: Element | null = parent; e; e = e === tb ? null : e.parentElement) zoom *= Number((getComputedStyle(e) as unknown as { zoom: string }).zoom) || 1;
+      const ls = cs.letterSpacing === 'normal' ? 'normal' : `${parseFloat(cs.letterSpacing) * zoom}px`;
       st = {
-        css: `font-family:${cs.fontFamily};font-size:${parseFloat(cs.fontSize) * (zoom === 1 ? 1 : zoom)}px;font-weight:${cs.fontWeight};font-style:${cs.fontStyle};letter-spacing:${cs.letterSpacing};text-transform:${cs.textTransform};text-decoration:${cs.textDecorationLine};text-shadow:${zoom === 1 ? cs.textShadow : cs.textShadow.replace(/(-?[\d.]+)px/g, (_, n) => `${parseFloat(n) * zoom}px`)};font-variation-settings:${cs.fontVariationSettings};font-feature-settings:${cs.fontFeatureSettings}`,
+        css: `font-family:${cs.fontFamily};font-size:${parseFloat(cs.fontSize) * zoom}px;font-weight:${cs.fontWeight};font-style:${cs.fontStyle};letter-spacing:${ls};text-transform:${cs.textTransform};text-decoration:${cs.textDecorationLine};text-shadow:${zoom === 1 ? cs.textShadow : cs.textShadow.replace(/(-?[\d.]+)px/g, (_, n) => `${parseFloat(n) * zoom}px`)};font-variation-settings:${cs.fontVariationSettings};font-feature-settings:${cs.fontFeatureSettings}`,
         color: cs.color,
       };
       styleCache.set(parent, st);
