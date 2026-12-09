@@ -146,6 +146,12 @@ function measureTokens(root: HTMLElement, elId: string, mode: MorphMode, W: numb
   return out;
 }
 
+/** The same words, broken into lines at the same places. */
+function sameLines(a: Token[], b: Token[]): boolean {
+  const newLine = (t: Token[], i: number) => i > 0 && t[i].x <= t[i - 1].x;
+  return a.length === b.length && a.every((t, i) => t.text === b[i].text && newLine(a, i) === newLine(b, i));
+}
+
 /** In-order token alignment: longest common run first, then recurse on both sides
  *  (Ratcliff/Obershelp). Keeps "wordone" together inside "newwordone", unlike a plain LCS
  *  that may grab a stray matching letter. */
@@ -190,10 +196,10 @@ interface TokenAnim { a: Token | null; b: Token | null; fromBox?: [BoxState, Box
 function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot: HTMLElement | null, toRoot: HTMLElement | null, fromHidden?: Set<string> | null, toHidden?: Set<string> | null): Item[] {
   const A = from.elements.filter((e) => !e.hidden && !fromHidden?.has(e.id));
   const B = to.elements.filter((e) => !e.hidden && !toHidden?.has(e.id));
-  const { pairs, outs, ins } = matchElements(A, B);
+  const { pairs, outs, ins } = matchElements(A, B, mode === 'simple');
 
   const tokenMode = !!fromRoot && !!toRoot;
-  const explicit = mode !== 'objects';
+  const explicit = mode === 'words' || mode === 'characters';
   // Objects mode: an edited/extended text box ("Ideas" → "Ideas - and more") keeps its shared
   // words (or letters) in place and only the changed part fades, instead of cross-fading.
   const pairMode = (a: SlideElement, b: SlideElement): MorphMode | null => {
@@ -206,6 +212,7 @@ function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot:
       return sameLayout ? null : explicit ? mode : 'words';
     }
     if (explicit) return mode;
+    if (mode === 'simple') return null; // the old text fades into the new one as a whole
     if (textOverlap(ta, tb, 'words') >= 0.5) return 'words';
     if (textOverlap(ta, tb, 'characters') >= 0.6) return 'characters';
     return null;
@@ -219,6 +226,8 @@ function buildPlan(from: Slide, to: Slide, mode: MorphMode, W: number, fromRoot:
       const pm = elig(a) && elig(b) ? pairMode(a, b) : null;
       if (pm) {
         const ta = measureTokens(fromRoot!, a.id, pm, W), tb = measureTokens(toRoot!, b.id, pm, W);
+        // Simple: words may only carry the text when they move as one block (same line breaks)
+        if (mode === 'simple' && !(ta && tb && sameLines(ta, tb))) continue;
         if (ta && tb) { aTok.set(a.id, ta); bTok.set(b.id, tb); tokenEls.add('a:' + a.id); tokenEls.add('b:' + b.id); }
       }
     }

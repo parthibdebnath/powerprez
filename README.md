@@ -8,7 +8,7 @@ A fast, Keynote-styled presentation editor for the web, built around a true **Mo
   - Objects are matched by identity, by `!!name`, or by content.
   - Position, size, rotation, flips, fill colours and gradients, borders, shadows, opacity, corner radius, image crop and chart data all animate.
   - A shape can morph into a different shape type.
-  - Text can morph by **Objects**, **Words** or **Characters**.
+  - Text can morph by **Objects**, **Words** or **Letters**. **Simple** never splits text: the same objects move, everything unrelated fades.
 - **Editor.**
   - 40 shapes, text boxes and lines or arrows.
   - Images: crop, masks, filters and replace.
@@ -137,6 +137,9 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `gaits.mjs [outdir] [throttle]` | Walk / swim builds, in place and on a motion path: filmstrips and frame times |
 | `genie-builds.mjs` | Genie build in/out really animates for shapes, text and images |
 | `morph-glyph-pixels.mjs` | Every theme: Morph's floating letters land on exactly the real text's pixel rows (`AT=4600` checks the end frame) |
+| `audit.mjs` | Bugs that lost or changed work: text leaking into a duplicated slide, Undo while typing, leaving right after a change, grouping, quick drags, copies of interactive objects, find & replace, auto-advance behind a black screen |
+| `spotlight.mjs [outdir] [baseURL]` | Spotlight effect: fast moves between spotlighted objects, clicks, tooltips and builds always end with every object back at its own opacity |
+| `morph-simple.mjs [outdir] [baseURL]` | Morph by Simple: text is never split, unrelated text fades, the same text moves and grows as one |
 | `morph-text-perf.mjs [throttle]` | Frame times of a letter-by-letter Morph on a long paragraph |
 | `cloud-sync.mjs` | Cloud library with two simulated devices: create, autosave, encryption at rest, sign-in elsewhere, media, live updates, offline edits, conflicts, deletions |
 | `interactive.mjs`, `presenter-interactive.mjs` | Hover/click effects, zoom links into skipped slides, Back and return-at-end, new builds, presenter → audience mirroring |

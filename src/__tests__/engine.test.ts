@@ -223,3 +223,17 @@ describe('morph: edited text', () => {
     expect(r.pairs.length).toBe(0);
   });
 });
+
+describe('Simple Morph matching', () => {
+  it('replaced text fades even in the same box; edited text and shapes stay paired', () => {
+    const t = (s: string) => makeText(s, { id: 'a' });
+    expect(matchElements([t('Introduction')], [t('Budget overview')], true).pairs.length).toBe(0);
+    expect(matchElements([t('Introduction')], [t('Budget overview')]).pairs.length).toBe(1);
+    expect(matchElements([t('Revenue 2025')], [t('Revenue 2026')], true).pairs.length).toBe(1);
+    expect(matchElements([makeShape('rect', { id: 's' })], [makeShape('ellipse', { id: 's' })], true).pairs.length).toBe(1);
+  });
+  it('does not pair unrelated objects of the same kind, but !! names still do', () => {
+    expect(matchElements([makeShape('rect', { id: 'a' })], [makeShape('rect', { id: 'b' })], true).pairs.length).toBe(0);
+    expect(matchElements([makeShape('rect', { id: 'a', name: '!!x' })], [makeShape('rect', { id: 'b', name: '!!x' })], true).pairs.length).toBe(1);
+  });
+});

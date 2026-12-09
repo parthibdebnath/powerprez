@@ -10,6 +10,7 @@ import { handleEditorKey } from './shortcuts';
 import { copySelectionTo, handlePaste, deleteSelection } from './commands';
 import { saveDoc } from '../io/db';
 import { debounce } from '../model/util';
+import type { Deck } from '../model/types';
 import { Player } from '../present/Player';
 import { Slideshow } from '../present/Slideshow';
 import { LiveProvider } from '../render/live';
@@ -23,9 +24,8 @@ import { FindSheet } from './FindSheet';
 
 function useAutosave() {
   useEffect(() => {
-    const save = debounce(async () => {
-      const d = useEditor.getState().deck;
-      if (!d) return;
+    // `d` is handed in: leaving with the Back button closes the deck before this runs.
+    const save = debounce(async (d: Deck) => {
       useEditor.setState({ saveState: 'saving' });
       try {
         const t0 = performance.now();
@@ -37,7 +37,7 @@ function useAutosave() {
         useEditor.setState({ saveState: 'error' });
       }
     }, 700);
-    const unsub = useEditor.subscribe((s, p) => { if (s.deck && s.deck !== p.deck) save(); });
+    const unsub = useEditor.subscribe((s, p) => { if (s.deck && s.deck !== p.deck) save(s.deck); });
     const flush = () => save.flush();
     const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
     document.addEventListener('visibilitychange', onHide);

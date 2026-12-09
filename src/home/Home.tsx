@@ -118,7 +118,7 @@ export function Home() {
     <div className={'home' + (drag ? ' drag' : '')}
       onDragOver={(e) => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={() => setDrag(false)}
-      onDrop={async (e) => { e.preventDefault(); setDrag(false); const f = Array.from(e.dataTransfer.files).find((x) => x.name.endsWith('.pprez')); if (f) { const d = await openDeckFile(f); if (d) navigate(`/edit/${d.id}`); } }}>
+      onDrop={async (e) => { e.preventDefault(); setDrag(false); const f = Array.from(e.dataTransfer.files).find((x) => x.name.endsWith('.pprez')); if (f) { try { const d = await openDeckFile(f); if (d) navigate(`/edit/${d.id}`); } catch (err) { alertDialog({ title: 'Couldn’t open the file', message: (err as Error).message, buttons: [{ label: 'OK', value: 'ok', primary: true }] }); } } }}>
       <header className="home-bar">
         <div className="home-brand"><img src={`${import.meta.env.BASE_URL}icon.svg`} width={26} height={26} alt="" /><span>Powerprez</span></div>
         <div className="home-search"><Search size={13} /><input placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>

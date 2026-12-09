@@ -119,7 +119,7 @@ export function stateFrames(ix: Interaction, el: SlideElement, theme: Theme): [K
   return [{}, {}];
 }
 
-interface StateRun { anim: Animation; extra: Animation[]; on: boolean; node: HTMLElement; reveal: boolean }
+interface StateRun { ix: Interaction; srcId: string; anim: Animation; on: boolean; node: HTMLElement; reveal: boolean }
 interface FollowRun { ix: Interaction; node: HTMLElement; el: SlideElement; rect: DOMRect; cur: [number, number]; goal: [number, number]; active: boolean; shine?: HTMLDivElement }
 
 interface Entry { el: SlideElement; hover: Interaction[]; click: Interaction[] }
@@ -127,6 +127,8 @@ interface Entry { el: SlideElement; hover: Interaction[]; click: Interaction[] }
 export class InteractionController {
   private byEl = new Map<string, Entry>();
   private states = new Map<string, StateRun>();
+  /** Objects faded back by a spotlight: how far, and the animation holding or undoing it. */
+  private dimmed = new Map<HTMLElement, { level: number | null; anim: Animation }>();
   private shots = new Map<string, Animation>();
   private follows = new Map<string, FollowRun>();
   private hovered = new Set<string>();
@@ -184,14 +186,15 @@ export class InteractionController {
     const e = this.byEl.get(id);
     if (!e?.click.length) return false;
     for (const ix of e.click) {
-      if (isState(ix.effect)) this.setState(ix, id, !this.states.get(ix.id)?.on);
+      if (isState(ix.effect)) this.setState(ix, id, !this.states.get(id + '|' + ix.id)?.on);
       else if (!isFollow(ix.effect)) this.shot(ix, id);
     }
     return true;
   }
 
   private setState(ix: Interaction, srcId: string, on: boolean) {
-    let r = this.states.get(ix.id);
+    const key = srcId + '|' + ix.id; // copies of an object share their reactions' ids
+    const r = this.states.get(key);
     if (!r) {
       if (!on) return;
       const t = this.target(ix, srcId);
@@ -200,42 +203,72 @@ export class InteractionController {
       if (reveal) t.node.style.visibility = 'visible';
       const opts: KeyframeAnimationOptions = { duration: Math.max(1, ix.duration), easing: ease(ix), fill: 'both' };
       const anim = t.node.animate(stateFrames(ix, t.el, this.theme), opts);
-      const extra: Animation[] = [];
-      if (ix.effect === 'spotlight') {
-        const level = ix.amount ?? 0.2;
-        this.root.querySelectorAll<HTMLElement>('.slide > [data-el]').forEach((n) => {
-          if (n.contains(t.node) || n.style.visibility === 'hidden') return;
-          const o = parseFloat(getComputedStyle(n).opacity) || 1;
-          extra.push(n.animate([{ opacity: o }, { opacity: o * level }], opts));
-        });
-      }
-      const run: StateRun = { anim, extra, on: true, node: t.node, reveal };
-      anim.onfinish = () => { if (!run.on && run.reveal) run.node.style.visibility = 'hidden'; };
-      this.states.set(ix.id, run);
-      return;
+      const run: StateRun = { ix, srcId, anim, on: true, node: t.node, reveal };
+      anim.onfinish = () => {
+        if (run.on) return;
+        // Back at rest: let go of the object, so nothing is left holding an old pose over builds or other effects.
+        if (reveal) run.node.style.visibility = 'hidden';
+        anim.cancel();
+        if (this.states.get(key) === run) this.states.delete(key);
+      };
+      this.states.set(key, run);
+    } else {
+      if (r.on === on) return;
+      r.on = on;
+      if (r.reveal && on) r.node.style.visibility = 'visible';
+      r.anim.reverse();
     }
-    if (r.on === on) return;
-    r.on = on;
-    if (r.reveal && on) r.node.style.visibility = 'visible';
-    r.anim.reverse();
-    r.extra.forEach((x) => x.reverse());
+    if (ix.effect === 'spotlight') this.updateDim(ix);
+  }
+
+  /** Fade everything outside the active spotlights. All spotlights share this, so moving from one to
+   *  another (even halfway through a fade) always works from the objects' real opacity. */
+  private updateDim(cause: Interaction) {
+    const runs = [...this.states.values()];
+    const spots = runs.filter((r) => r.on && r.ix.effect === 'spotlight');
+    const level = spots.length ? Math.min(...spots.map((r) => r.ix.amount ?? 0.2)) : null;
+    // lit: the spotlights' objects and what the same object reveals (its tooltip); a tooltip on its way out is left alone
+    const lit = [
+      ...spots.map((r) => r.node),
+      ...runs.filter((r) => r.reveal && (!r.on || spots.some((s) => s.srcId === r.srcId))).map((r) => r.node),
+      ...spots.flatMap((s) => { const e = this.byEl.get(s.srcId); return [...(e?.hover ?? []), ...(e?.click ?? [])].filter((i) => i.effect === 'reveal').map((i) => this.target(i, s.srcId)?.node).filter((n) => !!n); }),
+    ];
+    const todo: { n: HTMLElement; want: number | null; from: number; base: number }[] = [];
+    this.root.querySelectorAll<HTMLElement>('.slide > [data-el]').forEach((n) => {
+      const want = level == null || lit.some((l) => n.contains(l)) || (n.style.visibility === 'hidden' && !this.dimmed.has(n)) ? null : level;
+      if (want !== (this.dimmed.get(n)?.level ?? null)) todo.push({ n, want, from: 0, base: 0 });
+    });
+    const opacity = (n: HTMLElement) => parseFloat(getComputedStyle(n).opacity);
+    for (const t of todo) t.from = opacity(t.n);
+    for (const t of todo) this.dimmed.get(t.n)?.anim.cancel();
+    for (const t of todo) t.base = opacity(t.n); // without any dimming
+    for (const { n, want, from, base } of todo) {
+      // Coming back has no end value of its own: it ends at whatever the object's opacity is by then.
+      const anim = n.animate(want == null ? [{ opacity: from, offset: 0 }, { offset: 1 }] : [{ opacity: from }, { opacity: base * want }],
+        { duration: Math.max(1, cause.duration), easing: ease(cause), fill: want == null ? 'none' : 'forwards' });
+      const d = { level: want, anim };
+      this.dimmed.set(n, d);
+      if (want == null) anim.onfinish = () => { if (this.dimmed.get(n) === d) this.dimmed.delete(n); };
+    }
   }
 
   private shot(ix: Interaction, srcId: string) {
+    const key = srcId + '|' + ix.id; // copies of an object share their reactions' ids
     const t = this.target(ix, srcId);
     if (!t) return;
-    this.shots.get(ix.id)?.cancel();
+    this.shots.get(key)?.cancel();
     const fake: Build = { id: ix.id, elementId: t.el.id, kind: 'emphasis', effect: ix.effect, trigger: 'click', delay: 0, duration: ix.duration, direction: 'up', amount: ix.amount, easing: ix.easing };
     const spec = effectKeyframes(fake, t.el, this.W, this.H, this.persistOf(t.el.id), resolveColor(ix.color || '@accent1', this.theme));
     const anim = t.node.animate(spec.keyframes, { duration: Math.max(1, ix.duration), easing: spec.easing, fill: 'none' });
-    this.shots.set(ix.id, anim);
-    anim.onfinish = () => { if (this.shots.get(ix.id) === anim) this.shots.delete(ix.id); };
+    this.shots.set(key, anim);
+    anim.onfinish = () => { if (this.shots.get(key) === anim) this.shots.delete(key); };
   }
 
   // ---------- Pointer-following effects ----------
 
   private setFollow(ix: Interaction, srcId: string, on: boolean) {
-    let f = this.follows.get(ix.id);
+    const key = srcId + '|' + ix.id; // copies of an object share their reactions' ids
+    let f = this.follows.get(key);
     if (on) {
       const t = this.target(ix, srcId);
       if (!t) return;
@@ -248,7 +281,7 @@ export class InteractionController {
           t.node.append(s);
           f.shine = s;
         }
-        this.follows.set(ix.id, f);
+        this.follows.set(key, f);
       } else { f.active = true; f.rect = t.node.getBoundingClientRect(); }
     } else if (f) { f.active = false; f.goal = [0, 0]; }
     this.loop();
@@ -312,10 +345,12 @@ export class InteractionController {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     for (const r of this.states.values()) {
-      r.anim.cancel(); r.extra.forEach((x) => x.cancel());
+      r.anim.cancel();
       if (r.reveal) r.node.style.visibility = 'hidden';
     }
     this.states.clear();
+    this.dimmed.forEach((d) => d.anim.cancel());
+    this.dimmed.clear();
     this.shots.forEach((a) => a.cancel());
     this.shots.clear();
     this.follows.forEach((f) => this.endFollow(f));

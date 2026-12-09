@@ -27,6 +27,8 @@ export function play(fromStart = false) {
 export function playWithPresenter(fromStart = false) {
   const s = S();
   if (!s.deck) return;
+  useEditor.setState({ editingId: null });
+  void flushSave(); // the audience window reads the saved presentation
   const idx = fromStart ? 0 : s.deck.slides.findIndex((x) => x.id === s.slideId);
   useUI.setState({ playing: { start: Math.max(0, idx), presenter: true } });
 }

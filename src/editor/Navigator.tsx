@@ -140,7 +140,7 @@ export function Navigator() {
     }
     const keepMulti = st.slideSelection.includes(id) && st.slideSelection.length > 1;
     if (!keepMulti) setSlide(id);
-    else useEditor.setState({ slideId: id, selection: [], editingId: null });
+    else useEditor.setState({ slideId: id, selection: [], editingId: null, groupPath: [], cropId: null });
     drag.current = { ids: keepMulti ? st.slideSelection : [id], startY: e.clientY, active: false };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     listRef.current?.focus({ preventScroll: true });

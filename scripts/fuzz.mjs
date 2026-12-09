@@ -48,7 +48,7 @@ const res = await page.evaluate(async (OPS, SEED) => {
     goSlide: () => E.setSlide(pick(S().deck.slides).id),
     hideSlide: () => C.toggleSlideHidden(),
     layout: () => C.applyLayout(pick(['title', 'titleBullets', 'section', 'photoTitle', 'bigNumber'])),
-    transition: () => C.setTransition({ type: pick(['morph', 'fade', 'push', 'cube', 'none', 'zoom']), morphMode: pick(['objects', 'words', 'characters']) }),
+    transition: () => C.setTransition({ type: pick(['morph', 'fade', 'push', 'cube', 'none', 'zoom']), morphMode: pick(['simple', 'objects', 'words', 'characters']) }),
     anim: () => C.addAnimation(pick(['entrance', 'exit', 'emphasis', 'motion']), pick(['fade', 'flyIn', 'zoom', 'spin', 'pulse', 'fadeOut', 'path'])),
     removeAnim: () => { const a = slide().animations; if (a.length) C.removeAnimation(pick(a).id); },
     moveAnim: () => { const a = slide().animations; if (a.length) C.moveAnimation(pick(a).id, Math.floor(rnd() * a.length)); },

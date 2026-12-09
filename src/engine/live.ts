@@ -52,7 +52,8 @@ export const live = {
     deckKey = key;
     values = opts.fresh ? {} : load(key);
     if (opts.fresh) save();
-    changed();
+    version++;
+    queueMicrotask(changed); // a show opens its answers while it's being drawn, when nothing else may update
   },
   key: () => deckKey,
   get: (varId: string): string | undefined => values[varId],

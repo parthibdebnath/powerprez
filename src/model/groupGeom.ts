@@ -7,7 +7,8 @@ import { rotatePt, aabb } from './util';
 
 export interface RB { x: number; y: number; w: number; h: number; rot: number }
 
-const scaleOf = (g: GroupElement) => [g.w / (g.cw || g.w || 1), g.h / (g.ch || g.h || 1)] as const;
+/** A group's scale per axis. Flat groups (a row of lines has no height) aren't scaled on that axis. */
+export const scaleOf = (g: GroupElement) => [g.w && g.cw ? g.w / g.cw : 1, g.h && g.ch ? g.h / g.ch : 1] as const;
 const mirrored = (g: GroupElement) => !!g.flipH !== !!g.flipV;
 
 /** Child box (group-local) → box in the group's parent space. */

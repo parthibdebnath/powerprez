@@ -96,8 +96,9 @@ function TransitionPanel() {
             <>
               <div className="caps">Morph By</div>
               <Segmented<string> full value={t.morphMode} onChange={(m) => C.setTransition({ morphMode: m as typeof t.morphMode })}
-                options={[{ value: 'objects', label: 'Objects' }, { value: 'words', label: 'Words' }, { value: 'characters', label: 'Characters' }]} />
+                options={[{ value: 'simple', label: 'Simple' }, { value: 'objects', label: 'Objects' }, { value: 'words', label: 'Words' }, { value: 'characters', label: 'Letters' }]} />
               <div className="insp-note">
+                {t.morphMode === 'simple' && 'The same objects move and resize into place. Everything else fades, and text is never split into words or letters.'}
                 {t.morphMode === 'objects' && 'Objects move, resize, rotate and change color into their place on this slide. Duplicate a slide, then change it, to morph.'}
                 {t.morphMode === 'words' && 'Matching words fly to their new positions. Great for reordering a sentence.'}
                 {t.morphMode === 'characters' && 'Individual letters travel to their new places — try anagrams.'}

@@ -1,3 +1,4 @@
+import { scaleOf } from '../model/groupGeom';
 import { Component, createContext, memo, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { isAnimated, stillUrl } from './animatedImages';
 import type {
@@ -343,7 +344,7 @@ const MediaView = memo(function MediaView({ el, mode }: { el: MediaElement; mode
 // ---------------- Groups ----------------
 
 const GroupView = memo(function GroupView({ el, theme, mode }: { el: GroupElement; theme: Theme; mode: RenderMode }) {
-  const sx = el.w / (el.cw || el.w || 1), sy = el.h / (el.ch || el.h || 1);
+  const [sx, sy] = scaleOf(el);
   const scaled = Math.abs(sx - 1) > 0.0005 || Math.abs(sy - 1) > 0.0005;
   return (
     <div style={{ position: 'absolute', left: 0, top: 0, width: el.cw, height: el.ch, transform: scaled ? `scale(${sx},${sy})` : undefined, transformOrigin: '0 0' }}>

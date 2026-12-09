@@ -1,5 +1,5 @@
 import type { MenuItem } from '../ui/Menu';
-import { useEditor, undo, redo, selectedElements, currentSlide, select, enterGroup, exitGroup } from '../store/editor';
+import { useEditor, undo, redo, selectedElements, currentSlide, select, setSlide, enterGroup, exitGroup } from '../store/editor';
 import { useUI, setAppearance, setGrid } from '../store/ui';
 import * as C from './commands';
 import * as A from './actions';
@@ -253,7 +253,7 @@ function goRel(d: number) {
   const s = S();
   const i = s.deck!.slides.findIndex((x) => x.id === s.slideId);
   const n = s.deck!.slides[i + d];
-  if (n) useEditor.setState({ slideId: n.id, selection: [], slideSelection: [n.id], editingId: null });
+  if (n) setSlide(n.id);
 }
 
 export function elementMenu(): MenuItem[] {

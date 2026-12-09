@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { TableElement, Theme } from '../model/types';
+import type { SlideElement, TableElement, Theme } from '../model/types';
 import { elementTransform } from '../render/ElementView';
-import { updateElements, useEditor } from '../store/editor';
+import { findSlide, update, updateElements, useEditor } from '../store/editor';
+import { findDeep } from '../model/groupGeom';
 import { sanitizeHtml } from '../render/sanitize';
 import { resolveColor, resolveFont } from '../model/util';
 
@@ -12,6 +13,8 @@ export function TableCellEditor({ el, r, c, theme, stage }: { el: TableElement; 
   const ref = useRef<HTMLDivElement>(null);
   const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const cell = el.cells[r]?.[c];
+  const sid = useRef(useEditor.getState().slideId).current; // another slide may be showing when the editor closes
+  const shown = useRef('');
 
   const measure = () => {
     const td = stage?.querySelector<HTMLElement>(`[data-el="${el.id}"] td[data-rc="${r}:${c}"]`);
@@ -25,6 +28,7 @@ export function TableCellEditor({ el, r, c, theme, stage }: { el: TableElement; 
     const n = ref.current;
     if (!n || !cell) return;
     n.innerHTML = cell.html;
+    shown.current = cell.html;
     n.focus({ preventScroll: true });
     const range = document.createRange();
     range.selectNodeContents(n);
@@ -33,7 +37,11 @@ export function TableCellEditor({ el, r, c, theme, stage }: { el: TableElement; 
     sel.removeAllRanges(); sel.addRange(range);
     return () => {
       const html = sanitizeHtml(n.innerHTML);
-      updateElements([el.id], (e) => { if (e.type === 'table' && e.cells[r]?.[c]) e.cells[r][c].html = html; }, { key: `cell:${el.id}` });
+      const find = (els: SlideElement[]) => { const e = findDeep(els, el.id); return e?.type === 'table' ? e.cells[r]?.[c] : undefined; };
+      const deck = useEditor.getState().deck, s = deck && findSlide(deck, sid);
+      // changed from outside as the editor closed (Undo, a deleted row): leave it
+      if (!s || find(s.elements)?.html !== shown.current || html === shown.current) return;
+      update((d) => { const ds = findSlide(d, sid), x = ds && find(ds.elements as SlideElement[]); if (x) x.html = html; }, { key: `cell:${el.id}` });
     };
   }, [el.id, r, c]); // eslint-disable-line
 
@@ -73,6 +81,7 @@ export function TableCellEditor({ el, r, c, theme, stage }: { el: TableElement; 
             style={{ outline: 'none', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', cursor: 'text' }}
             onInput={() => {
               const html = ref.current!.innerHTML;
+              shown.current = html;
               updateElements([el.id], (e) => { if (e.type === 'table' && e.cells[r]?.[c]) e.cells[r][c].html = html; }, { key: `cell:${el.id}` });
             }}
             onKeyDown={(e) => {

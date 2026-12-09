@@ -1,7 +1,7 @@
 import { menuBar } from './menus';
 import type { MenuItem } from '../ui/Menu';
 import { isMac } from '../model/util';
-import { useEditor, selectedElements, select, currentSlide, enterGroup, exitGroup, activeContainer } from '../store/editor';
+import { useEditor, selectedElements, select, setSlide, currentSlide, enterGroup, exitGroup, activeContainer } from '../store/editor';
 import { useUI } from '../store/ui';
 import * as C from './commands';
 import { setPendingCaret } from './TextEditor';
@@ -115,7 +115,7 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
         if ((document.activeElement as HTMLElement | null)?.closest?.('.navigator') || true) {
           const d = st.deck!; const i = d.slides.findIndex((x) => x.id === st.slideId);
           const n = d.slides[i + (e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1)];
-          if (n) useEditor.setState({ slideId: n.id, slideSelection: [n.id], selection: [] });
+          if (n) setSlide(n.id);
         }
         return true;
       }
@@ -145,13 +145,13 @@ export function handleEditorKey(e: KeyboardEvent): boolean {
     case 'Home': case 'End': {
       const d = st.deck!;
       const n = d.slides[combo === 'Home' ? 0 : d.slides.length - 1];
-      if (n) useEditor.setState({ slideId: n.id, slideSelection: [n.id], selection: [] });
+      if (n) setSlide(n.id);
       return true;
     }
     case 'PageUp': case 'PageDown': {
       const d = st.deck!; const i = d.slides.findIndex((x) => x.id === st.slideId);
       const n = d.slides[i + (combo === 'PageUp' ? -1 : 1)];
-      if (n) useEditor.setState({ slideId: n.id, slideSelection: [n.id], selection: [] });
+      if (n) setSlide(n.id);
       return true;
     }
     case 'Tab': case 'Shift+Tab': {

@@ -51,7 +51,7 @@ async function signIn(p, create) {
   await p.click('.cloud-sheet .share-actions .btn.primary');
 }
 const closeSheet = (p) => p.evaluate(() => [...document.querySelectorAll('.sheet-foot .btn')].find((b) => b.textContent === 'Done')?.click());
-const homeTitles = (p) => p.evaluate(() => [...document.querySelectorAll('.doc-card:not(.tour) .doc-name')].map((n) => n.textContent));
+const homeTitles = (p) => p.evaluate(() => [...document.querySelectorAll('.doc-card:not(.tour):not(.screen-test) .doc-name')].map((n) => n.textContent));
 const goHome = async (p) => { await p.evaluate(() => document.querySelector('.menubar-app')?.click()); await p.waitForSelector('.home'); await sleep(500); };
 
 // ---------- Device A: create a library; existing local work uploads
@@ -76,7 +76,7 @@ const leaks = files.filter((f) => !f.endsWith('owner.json')).filter((f) => { con
 check(leaks.length === 0, 'stored files are encrypted (no readable titles or text)');
 
 // Autosave after an edit in the editor
-await A.click('.doc-card:not(.tour)');
+await A.click('.doc-card:not(.tour):not(.screen-test)');
 await A.waitForSelector('.canvas-slide');
 await A.waitForFunction(() => !!window.__pp);
 await A.evaluate(() => window.__pp.E.update((d) => { d.title = 'Edited on A'; }));

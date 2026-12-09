@@ -1,6 +1,7 @@
 import type { Deck } from '../model/types';
 import { getAssetBlob } from './db';
 import { uid } from '../model/util';
+import { usedAssets } from '../model/assets';
 import { BLOB_BASE, SITES, api } from '../config';
 
 // Publishing: uploads media + deck JSON to Vercel Blob through /api/upload
@@ -42,6 +43,7 @@ export async function verifyPublishPassword(password: string): Promise<void> {
 
 export async function publishDeck(deck: Deck, opts: { password?: string; onProgress?: (p: number, label: string) => void } = {}): Promise<string> {
   await verifyPublishPassword(opts.password || '');
+  deck = { ...deck, assets: usedAssets(deck) }; // pictures deleted from the slides must not end up online
   const { upload } = await import('@vercel/blob/client');
   const rec: PubRecord = getPubRecord(deck.id) || { id: uid(16), editKey: uid(32), assets: {} };
   const payload = JSON.stringify({ editKey: rec.editKey, password: opts.password || '' });

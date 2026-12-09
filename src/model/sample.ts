@@ -56,7 +56,7 @@ export function sampleDeck(photoId?: string): Deck {
 
   // ---------- 7–8. Morph: characters ----------
   const word = makeText('LISTEN', { id: 'word', x: 0, y: 380, w: W, h: 280 }, { fontFamily: '@heading', fontSize: 260, fontWeight: 800, align: 'center', letterSpacing: 6, color: '@accent1' });
-  const cap = makeText('Morph by Characters', { id: 'cap', x: 0, y: 720, w: W, h: 70 }, { fontSize: 40, align: 'center', color: '@text2' });
+  const cap = makeText('Morph by Letters', { id: 'cap', x: 0, y: 720, w: W, h: 70 }, { fontSize: 40, align: 'center', color: '@text2' });
   S.push(slide([word, cap], { transition: tr('fade', 'right', 700), notes: 'Watch the letters…' }));
   S.push(slide([{ ...word, text: textBody('SILENT', { fontFamily: '@heading', fontSize: 260, fontWeight: 800, align: 'center', letterSpacing: 6, color: '@accent4' }) }, cap], { transition: morph(2000, 'characters'), notes: '…every letter travels to its new spot. Anagrams are the classic trick.' }));
 

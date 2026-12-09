@@ -17,20 +17,36 @@ function mkRegex(q: string, caseSens: boolean, whole: boolean): RegExp | null {
   return new RegExp(whole ? `\\b${esc}\\b` : esc, caseSens ? 'g' : 'gi');
 }
 
-export function replaceInHtml(html: string, re: RegExp, rep: string): { html: string; n: number } {
+/** Which matches to replace, counting through an object's texts in order. Default: all. */
+type Pick = (i: number) => boolean;
+
+export function replaceInHtml(html: string, re: RegExp, rep: string, pick: Pick = () => true): { html: string; n: number } {
   const d = inertDiv(html);
-  let n = 0;
-  const walk = (node: Node) => {
-    node.childNodes.forEach((c) => {
-      if (c.nodeType === 3) {
-        const s = c.textContent || '';
-        const out = s.replace(re, () => { n++; return rep; });
-        if (out !== s) c.textContent = out;
-      } else walk(c);
-    });
-  };
+  // Match on the running text, so a word with mixed formatting is found too. Lines never join up.
+  const runs: { node: Text | null; at: number; len: number }[] = [];
+  let text = '';
+  const add = (node: Text | null, s: string) => { runs.push({ node, at: text.length, len: s.length }); text += s; };
+  const walk = (node: Node) => node.childNodes.forEach((c) => {
+    if (c.nodeType === 3) { add(c as Text, (c as Text).data); return; }
+    if (c.nodeName === 'BR') { add(null, '\n'); return; }
+    walk(c);
+    if (/^(P|LI|DIV)$/.test(c.nodeName)) add(null, '\n');
+  });
   walk(d);
-  return { html: d.innerHTML, n };
+  const all = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+  const hits = [...text.matchAll(all)].filter((m) => m[0].length).filter((_, i) => pick(i));
+  // from the end, so earlier positions stay valid; the new text takes the format the match starts in
+  for (const m of hits.reverse()) {
+    const from = m.index!, to = from + m[0].length;
+    let first = true;
+    for (const r of runs) {
+      const a = Math.max(from, r.at), b = Math.min(to, r.at + r.len);
+      if (!r.node || a >= b) continue;
+      r.node.data = r.node.data.slice(0, a - r.at) + (first ? rep : '') + r.node.data.slice(b - r.at);
+      first = false;
+    }
+  }
+  return { html: d.innerHTML, n: hits.length };
 }
 
 function textsOf(e: SlideElement): { where: string; text: string }[] {
@@ -64,16 +80,19 @@ function findAll(deck: Deck, re: RegExp): Hit[] {
   return hits;
 }
 
-function replaceEl(e: SlideElement, re: RegExp, rep: string): number {
-  let n = 0;
-  const r = (html: string) => { const o = replaceInHtml(html, re, rep); n += o.n; return o.html; };
-  if (e.type === 'text') e.text.html = r(e.text.html);
-  else if (e.type === 'shape' && e.text) e.text.html = r(e.text.html);
-  else if (e.type === 'table') e.cells.forEach((row) => row.forEach((c) => { c.html = r(c.html); }));
-  else if (e.type === 'chart') {
-    const sr = (s: string) => s.replace(re, () => { n++; return rep; });
-    e.options.title = sr(e.options.title); e.categories = e.categories.map(sr); e.series.forEach((s) => { s.name = sr(s.name); });
-  } else if (e.type === 'group') e.children.forEach((c) => { n += replaceEl(c, re, rep); });
+function replaceEl(e: SlideElement, re: RegExp, rep: string, pick: Pick = () => true): number {
+  let n = 0, seen = 0;
+  const each: Pick = () => pick(seen++);
+  const r = (html: string) => { const o = replaceInHtml(html, re, rep, each); n += o.n; return o.html; };
+  const sr = (s: string) => s.replace(re, (m) => { if (!each(0)) return m; n++; return rep; });
+  const visit = (e: SlideElement) => {
+    if (e.type === 'text') e.text.html = r(e.text.html);
+    else if (e.type === 'shape' && e.text) e.text.html = r(e.text.html);
+    else if (e.type === 'table') e.cells.forEach((row) => row.forEach((c) => { c.html = r(c.html); }));
+    else if (e.type === 'chart') { e.options.title = sr(e.options.title); e.categories = e.categories.map(sr); e.series.forEach((s) => { s.name = sr(s.name); }); }
+    else if (e.type === 'group') e.children.forEach(visit);
+  };
+  visit(e);
   return n;
 }
 
@@ -83,16 +102,17 @@ export function FindSheet({ onClose }: { onClose: () => void }) {
   const [rep, setRep] = useState('');
   const [cs, setCs] = useState(false);
   const [whole, setWhole] = useState(false);
-  const [cur, setCur] = useState(0);
+  const [curRaw, setCur] = useState(0);
   const re = mkRegex(q, cs, whole);
   const hits = useMemo(() => (re ? findAll(deck, re) : []), [deck, q, cs, whole]); // eslint-disable-line
+  const cur = Math.max(0, Math.min(curRaw, hits.length - 1)); // replacing shortens the list
 
   const go = (i: number) => {
     if (!hits.length) return;
     const k = ((i % hits.length) + hits.length) % hits.length;
     setCur(k);
     const h = hits[k];
-    useEditor.setState({ slideId: h.slideId, slideSelection: [h.slideId], selection: h.elId ? [h.elId] : [], editingId: null, notes: h.elId ? useEditor.getState().notes : true });
+    useEditor.setState({ slideId: h.slideId, slideSelection: [h.slideId], selection: h.elId ? [h.elId] : [], editingId: null, groupPath: [], cropId: null, notes: h.elId ? useEditor.getState().notes : true });
   };
 
   const replaceAll = () => {
@@ -111,13 +131,14 @@ export function FindSheet({ onClose }: { onClose: () => void }) {
   const replaceOne = () => {
     const h = hits[cur];
     if (!h || !re) return;
+    // the same match within its object (or the notes) as in the list
+    const nth = hits.slice(0, cur).filter((x) => x.slideId === h.slideId && x.elId === h.elId).length;
     update((d) => {
       const s = d.slides.find((x) => x.id === h.slideId);
       if (!s) return;
-      const one = new RegExp(re.source, re.flags.replace('g', ''));
-      if (!h.elId) { s.notes = s.notes.replace(one, rep); return; }
+      if (!h.elId) { let i = 0; s.notes = s.notes.replace(re, (m) => (i++ === nth ? rep : m)); return; }
       const e = s.elements.find((x) => x.id === h.elId);
-      if (e) replaceEl(e as SlideElement, one, rep);
+      if (e) replaceEl(e as SlideElement, re, rep, (i) => i === nth);
     });
   };
 

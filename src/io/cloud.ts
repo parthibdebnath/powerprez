@@ -210,7 +210,7 @@ function stop() {
   if (poll) clearInterval(poll);
   poll = null;
   for (const t of timers.values()) clearTimeout(t.t);
-  timers.clear(); latest.clear(); assetsUp.clear();
+  timers.clear(); latest.clear(); assetsUp.clear(); blocked.clear(); again.clear(); retries.clear();
   keys = null; recs = {}; metaCache = {}; storeBase = '';
   set({ status: 'off', name: null, error: null, remote: {}, docs: {}, conflict: null, listedAt: 0, activity: null });
 }
@@ -392,7 +392,14 @@ function removed(id: string) {
   const remote = { ...get().remote, [id]: { gone: true } };
   set({ remote });
   bump();
-  if (had) removeRemote(id);
+  // an upload already on its way would bring it back: delete once that has landed
+  const up = inflight.get(id);
+  again.delete(id);
+  if (had || up) void (up ?? Promise.resolve()).then(() => {
+    if (!keys) return;
+    if (up) { delete recs[id]; saveRecs(); set({ remote: { ...get().remote, [id]: { gone: true } } }); bump(); }
+    return removeRemote(id);
+  });
 }
 
 async function removeRemote(id: string) {
@@ -544,6 +551,8 @@ export async function resolveConflict(choice: 'mine' | 'theirs' | 'both'): Promi
   if (!c || !keys) return;
   set({ conflict: null });
   blocked.delete(c.docId);
+  // only one question is shown at a time: ask about any other presentation next
+  for (const id of [...blocked]) { blocked.delete(id); schedule(id, 500); }
   const rec = (recs[c.docId] ||= {});
   if (choice === 'theirs') {
     // Write theirs locally (media first), then show it.

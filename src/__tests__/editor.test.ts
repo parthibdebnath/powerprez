@@ -9,6 +9,7 @@ import { useEditor, loadDeck, update, undo, redo, beginGesture, endGesture, upda
 import { makeDeck, makeShape, textBody, textStyle } from '../model/defaults';
 import { bodyFormat, mapHtmlSizes, pointAt, posOf } from '../editor/textFormat';
 import * as C from '../editor/commands';
+import { usedAssets } from '../model/assets';
 import { migrateDeck } from '../model/migrate';
 import type { Deck } from '../model/types';
 
@@ -195,5 +196,27 @@ describe('what text really looks like', () => {
   });
   it('list changes keep the format of each line', () => {
     expect(setListType('<ul><li style="font-size: 30px">a</li></ul>', 'none')).toBe('<p style="font-size: 30px">a</p>');
+  });
+});
+
+describe('copies and media', () => {
+  it('only media in use leaves with a deck, sounds and backgrounds included', () => {
+    const d = makeDeck();
+    const a = (id: string) => ({ id, mime: 'image/png', name: id, size: 1 });
+    d.assets = { used: a('used'), bg: a('bg'), snd: a('snd'), gone: a('gone') };
+    d.slides[0].elements.push(makeShape('rect', { fill: { type: 'image', assetId: 'used' } as never }));
+    d.slides[0].background = { type: 'image', assetId: 'bg' } as never;
+    d.slides[0].transition.sound = { assetId: 'snd', volume: 1, when: 'with' };
+    expect(Object.keys(usedAssets(d)).sort()).toEqual(['bg', 'snd', 'used']);
+  });
+  it('duplicating a button and its tooltip keeps them together', () => {
+    const d = makeDeck();
+    d.slides[0].elements = [makeShape('rect', { id: 'btn', interactions: [{ id: 'i', trigger: 'hover', effect: 'reveal', targetId: 'tip', duration: 200 }] }), makeShape('rect', { id: 'tip' })];
+    loadDeck(d, 'x');
+    select(['tip', 'btn']);
+    C.duplicateSelection();
+    const [, , b2, t2] = useEditor.getState().deck!.slides[0].elements;
+    expect(b2.interactions![0].targetId).toBe(t2.id);
+    expect(b2.interactions![0].id).not.toBe('i');
   });
 });

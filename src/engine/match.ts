@@ -50,7 +50,16 @@ function looseKey(e: SlideElement): string | null {
 
 const morphName = (e: SlideElement) => (e.name && e.name.startsWith('!!') ? e.name.toLowerCase() : null);
 
-export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult {
+/** Simple Morph: a text box whose text was replaced by something else isn't the same thing any more. */
+const unrelatedText = (a: SlideElement, b: SlideElement) => {
+  const bare = (e: SlideElement) => e.type === 'text' && e.fill.type === 'none' && !e.stroke?.width;
+  if (!bare(a) || !bare(b)) return false;
+  const ta = textOf(a), tb = textOf(b);
+  return !!ta && !!tb && textOverlap(ta, tb) < 0.5;
+};
+
+/** `strict` (Simple Morph) pairs only the same object or the same content, never "another one of that kind". */
+export function matchElements(A: SlideElement[], B: SlideElement[], strict = false): MatchResult {
   const usedA = new Set<string>(), usedB = new Set<string>();
   const pairs: [SlideElement, SlideElement][] = [];
   const take = (a: SlideElement, b: SlideElement) => { pairs.push([a, b]); usedA.add(a.id); usedB.add(b.id); };
@@ -70,7 +79,7 @@ export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult
   for (const a of A) {
     if (usedA.has(a.id)) continue;
     const b = byId.get(a.id);
-    if (b && !usedB.has(b.id) && !morphName(b) && compatible(a, b)) take(a, b);
+    if (b && !usedB.has(b.id) && !morphName(b) && compatible(a, b) && !(strict && unrelatedText(a, b))) take(a, b);
   }
 
   // 3 & 4: greedy nearest by key
@@ -92,7 +101,7 @@ export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult
     cand.sort((x, y) => x.d - y.d);
     for (const c of cand) if (!usedA.has(c.a.id) && !usedB.has(c.b.id)) take(c.a, c.b);
   };
-  greedy(signature);
+  greedy(strict ? (e) => (['text', 'shape', 'image', 'media'].includes(e.type) ? signature(e) : null) : signature);
   // 3b. Text that was extended or edited ("Ideas" → "Ideas - and more"): same kind of box, mostly
   //     shared text. Best overlap first, then nearest.
   {
@@ -113,6 +122,8 @@ export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult
     cand.sort((x, y) => y.s - x.s || x.d - y.d);
     for (const c of cand) if (!usedA.has(c.a.id) && !usedB.has(c.b.id)) take(c.a, c.b);
   }
+  const rest = () => ({ pairs, outs: A.filter((a) => !usedA.has(a.id)), ins: B.filter((b) => !usedB.has(b.id)) });
+  if (strict) return rest();
   // Loose matching (same geometry, different content) only when unambiguous:
   // exactly one unmatched candidate of that kind on each slide.
   const count = (list: SlideElement[], used: Set<string>) => {
@@ -123,11 +134,7 @@ export function matchElements(A: SlideElement[], B: SlideElement[]): MatchResult
   const ca = count(A, usedA), cb = count(B, usedB);
   greedy((e) => { const k = looseKey(e); return k && ca.get(k) === 1 && cb.get(k) === 1 ? k : null; });
 
-  return {
-    pairs,
-    outs: A.filter((a) => !usedA.has(a.id)),
-    ins: B.filter((b) => !usedB.has(b.id)),
-  };
+  return rest();
 }
 
 function compatible(a: SlideElement, b: SlideElement): boolean {

@@ -1,7 +1,7 @@
 import type { Draft } from 'immer';
 import { GLASS_PRESETS } from '../render/Glass';
 import type {
-  SlideElement, Slide, Deck, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
+  SlideElement, Slide, ShapeKind, Asset, ChartType, GroupElement, TextStyle, Animation, ID, Theme, DeckSettings,
   Interaction, InteractTrigger, Sound,
 } from '../model/types';
 import { makeInteraction } from '../engine/interactions';
@@ -13,12 +13,13 @@ import {
   makeText, makeShape, makeLine, makeImage, makeTable, makeChart, makeMedia, makeSlide, makeAnimation,
   cloneWithNewIds, DEFAULT_TRANSITION, TRANSITION_DEFAULT_DURATION, textBody,
 } from '../model/defaults';
-import { uid, unionBox, aabb, textToHtml, escapeHtml } from '../model/util';
+import { uid, unionBox, aabb, textToHtml, escapeHtml, htmlToText } from '../model/util';
 import { importImage, importMedia, pickFiles } from '../io/images';
 import { sanitizeHtml } from '../render/sanitize';
 import { stripInline, setListType } from './textOps';
 import { mapHtmlSizes, shownStyle, textZoom } from './textFormat';
 import { THEMES } from '../model/themes';
+import { usedAssets } from '../model/assets';
 
 const S = () => useEditor.getState();
 const deck = () => S().deck!;
@@ -30,6 +31,27 @@ const deck = () => S().deck!;
 function allIds(els: readonly SlideElement[], out = new Set<string>()): Set<string> {
   for (const e of els) { out.add(e.id); if (e.type === 'group') allIds(e.children, out); }
   return out;
+}
+
+/** Selected objects from back to front (the selection itself is in the order things were clicked). */
+function selectedInOrder(): SlideElement[] {
+  const els = selectedElements(), s = currentSlide();
+  if (!s || els.length < 2) return els;
+  const z = new Map([...allIds(s.elements)].map((id, i) => [id, i]));
+  return els.sort((a, b) => z.get(a.id)! - z.get(b.id)!);
+}
+
+/** Copies with new ids. Reactions aimed at other copied objects follow them; `ids` maps old to new. */
+function copyElements(els: SlideElement[]): { els: SlideElement[]; ids: Map<string, string> } {
+  const ids = new Map<string, string>();
+  const note = (a: SlideElement, b: SlideElement) => { ids.set(a.id, b.id); if (a.type === 'group' && b.type === 'group') a.children.forEach((k, i) => note(k, b.children[i])); };
+  const out = els.map((e) => { const c = cloneWithNewIds(e); note(e, c); return c; });
+  const aim = (e: SlideElement) => {
+    e.interactions?.forEach((i) => { i.id = uid(); if (i.targetId) i.targetId = ids.get(i.targetId) ?? i.targetId; });
+    if (e.type === 'group') e.children.forEach(aim);
+  };
+  out.forEach(aim);
+  return { els: out, ids };
 }
 
 export function insertElements(els: SlideElement[], opts: { select?: boolean; slideId?: ID } = {}) {
@@ -143,12 +165,18 @@ export async function insertImageFiles(files: File[], at?: { x: number; y: numbe
     }
   }
   for (const f of media) {
+    try {
     const a = await importMedia(f);
     registerAsset(a);
     const kind = f.type.startsWith('audio/') ? 'audio' : 'video';
     const size = kind === 'video' ? fitSize(a.width || 1280, a.height || 720, 0.6) : { w: 600, h: 96 };
     const el = makeMedia(kind, { assetId: a.id, name: f.name.replace(/\.[^.]+$/, ''), ...size });
-    els.push(cascade(centered(el)));
+    if (at) { el.x = Math.round(at.x - el.w / 2); el.y = Math.round(at.y - el.h / 2); } else centered(el);
+    els.push(cascade(el));
+    } catch (e) {
+      console.error(e);
+      toast(`Couldn't import “${f.name}”`);
+    }
   }
   } finally {
     clearTimeout(slow);
@@ -293,15 +321,13 @@ export function deleteSelection() {
 }
 
 export function duplicateSelection(offset = 30) {
-  const els = selectedElements();
+  const els = selectedInOrder();
   if (!els.length) return;
   const { slideId, groupPath } = S();
-  if (!groupPath.length) {
-    insertElements(els.map((e) => { const c = cloneWithNewIds(e); c.x += offset; c.y += offset; c.locked = false; return c; }));
-    return;
-  }
+  const copies = copyElements(els).els;
+  for (const c of copies) { c.x += offset; c.y += offset; c.locked = false; }
+  if (!groupPath.length) { insertElements(copies); return; }
   // inside a group: copies stay in the group
-  const copies = els.map((e) => { const c = cloneWithNewIds(e); c.x += offset; c.y += offset; c.locked = false; return c; });
   update((d) => { const s = findSlide(d, slideId); if (s) container(s).push(...(copies as Draft<SlideElement>[])); });
   select(copies.map((c) => c.id));
 }
@@ -349,6 +375,7 @@ export function setLocked(v: boolean) {
 
 export function flip(axis: 'h' | 'v') {
   updateElements(S().selection, (e) => {
+    if (e.locked) return;
     if (e.type === 'line') {
       if (axis === 'h') { e.x1 = 1 - e.x1; e.x2 = 1 - e.x2; } else { e.y1 = 1 - e.y1; e.y2 = 1 - e.y2; }
       return;
@@ -358,7 +385,7 @@ export function flip(axis: 'h' | 'v') {
 }
 
 export function rotateBy(deg: number) {
-  updateElements(S().selection, (e) => { e.rot = (((e.rot + deg) % 360) + 360) % 360; });
+  updateElements(S().selection, (e) => { if (!e.locked) e.rot = (((e.rot + deg) % 360) + 360) % 360; });
 }
 
 // ---------------- Z-order ----------------
@@ -432,14 +459,14 @@ export function matchSize(dim: 'w' | 'h' | 'both') {
   const els = selectedElements();
   if (els.length < 2) return;
   const ref = els[0];
-  updateElements(els.slice(1).map((e) => e.id), (e) => { if (dim !== 'h') e.w = ref.w; if (dim !== 'w') e.h = ref.h; });
+  updateElements(els.slice(1).map((e) => e.id), (e) => { if (e.locked) return; if (dim !== 'h') e.w = ref.w; if (dim !== 'w') e.h = ref.h; });
 }
 
 // ---------------- Group ----------------
 
 export function group() {
   const { slideId } = S();
-  const els = selectedElements();
+  const els = selectedInOrder();
   if (els.length < 2) return;
   const box = unionBox(els.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h, rot: e.rot })))!;
   const g: GroupElement = {
@@ -498,18 +525,6 @@ interface ClipPayload { kind: 'elements' | 'slides'; elements?: SlideElement[]; 
 const CLIP_KEY = 'pp.clipboard';
 let memClip: ClipPayload | null = null;
 
-function assetsFor(els: SlideElement[], d: Deck): Record<string, Asset> {
-  const out: Record<string, Asset> = {};
-  const visit = (e: SlideElement) => {
-    if (e.type === 'image' && d.assets[e.assetId]) out[e.assetId] = d.assets[e.assetId];
-    if (e.type === 'media') { if (e.assetId && d.assets[e.assetId]) out[e.assetId] = d.assets[e.assetId]; if (e.posterAssetId && d.assets[e.posterAssetId]) out[e.posterAssetId] = d.assets[e.posterAssetId]; }
-    if ((e.type === 'shape' || e.type === 'text') && e.fill.type === 'image' && d.assets[e.fill.assetId]) out[e.fill.assetId] = d.assets[e.fill.assetId];
-    if (e.type === 'group') e.children.forEach(visit);
-  };
-  els.forEach(visit);
-  return out;
-}
-
 function storeClip(p: ClipPayload) {
   memClip = p;
   try { localStorage.setItem(CLIP_KEY, JSON.stringify(p)); } catch { /* too big */ }
@@ -519,21 +534,22 @@ export function copySelectionTo(dt: DataTransfer | null): boolean {
   const s = S();
   if (s.editingId) return false;
   const d = s.deck!;
-  const els = selectedElements();
+  const els = selectedInOrder();
   const id = uid();
   if (els.length) {
     const slide = currentSlide()!;
     const ids = collectIds(els);
+    const anims = slide.animations.filter((a) => ids.has(a.elementId));
     // objects copied from inside a group carry their on-slide geometry
     const flat = s.groupPath.length ? els.map((e) => worldify(slide.elements, e)) : els;
-    storeClip({ kind: 'elements', elements: flat, assets: assetsFor(els, d), animations: slide.animations.filter((a) => ids.has(a.elementId)), srcSlide: slide.id, id });
-    const text = els.map((e) => (e.type === 'text' || e.type === 'shape') && e.text ? (e.text.html.replace(/<\/(p|li)>/g, '\n').replace(/<[^>]+>/g, '')) : '').filter(Boolean).join('\n');
+    storeClip({ kind: 'elements', elements: flat, assets: usedAssets(d, [els, anims]), animations: anims, srcSlide: slide.id, id });
+    const text = els.map((e) => (e.type === 'text' || e.type === 'shape') && e.text ? htmlToText(e.text.html) : '').filter(Boolean).join('\n');
     dt?.setData('text/plain', text || ' ');
     dt?.setData('text/html', `<span data-pp-clip="${id}">${escapeHtml(text)}</span>`);
     return true;
   }
   const slides = (s.slideSelection.length ? s.slideSelection : [s.slideId]).map((sid) => d.slides.find((x) => x.id === sid)!).filter(Boolean);
-  storeClip({ kind: 'slides', slides, assets: assetsFor(slides.flatMap((x) => x.elements), d), id });
+  storeClip({ kind: 'slides', slides, assets: usedAssets(d, slides), id });
   dt?.setData('text/plain', `${slides.length} slide${slides.length > 1 ? 's' : ''}`);
   dt?.setData('text/html', `<span data-pp-clip="${id}"></span>`);
   return true;
@@ -561,28 +577,14 @@ export function pastePayload(p: ClipPayload) {
   }
   if (!p.elements?.length) return;
   const slide = currentSlide()!;
-  const existing = new Set(slide.elements.map((e) => e.id));
+  const existing = allIds(slide.elements);
   // Same ids on a different slide are kept so the objects Morph between slides (like PowerPoint).
-  const clash = p.elements.some((e) => existing.has(e.id));
-  const idMap = new Map<string, string>();
-  const els = p.elements.map((e) => {
-    if (!clash) return structuredClone(e);
-    const c = cloneWithNewIds(e);
-    idMap.set(e.id, c.id);
-    c.x += 30; c.y += 30;
-    return c;
-  });
-  // reactions aimed at other pasted objects follow them to their new ids
-  if (idMap.size) {
-    const remap = (e: SlideElement) => {
-      e.interactions?.forEach((i) => { if (i.targetId && idMap.has(i.targetId)) i.targetId = idMap.get(i.targetId)!; });
-      if (e.type === 'group') e.children.forEach(remap);
-    };
-    els.forEach(remap);
-  }
+  const clash = [...allIds(p.elements)].some((id) => existing.has(id));
+  const { els, ids } = clash ? copyElements(p.elements) : { els: structuredClone(p.elements), ids: new Map<string, string>() };
+  if (clash) for (const e of els) { e.x += 30; e.y += 30; }
   insertElements(els);
   if (p.animations?.length && p.srcSlide !== slide.id) {
-    updateSlide((sl) => { for (const a of p.animations!) sl.animations.push({ ...a, id: uid(), elementId: idMap.get(a.elementId) || a.elementId }); });
+    updateSlide((sl) => { for (const a of p.animations!) sl.animations.push({ ...structuredClone(a), id: uid(), elementId: ids.get(a.elementId) ?? a.elementId }); });
   }
 }
 
@@ -746,7 +748,10 @@ export function deleteSlides(ids?: string[]) {
   const idx = d.slides.findIndex((x) => x.id === s.slideId);
   update((dd) => { dd.slides = dd.slides.filter((x) => !list.has(x.id)); });
   const remaining = deck().slides;
-  setSlide(remaining[Math.min(idx, remaining.length - 1)].id);
+  // stay on this slide, or go to the one that took its place
+  if (!list.has(s.slideId)) { useEditor.setState({ slideSelection: [s.slideId] }); return; }
+  const at = d.slides.slice(0, idx).filter((x) => !list.has(x.id)).length;
+  setSlide(remaining[Math.min(at, remaining.length - 1)].id);
 }
 
 export function moveSlides(ids: string[], toIndex: number) {
@@ -784,9 +789,9 @@ export function applyLayout(layoutId: string) {
       else next.push(f);
     }
     // Leftover placeholders with real content are kept rather than silently deleted.
-    for (const rest of byRole.values()) for (const e of rest) if (e.type !== 'text' || e.text.html.replace(/<[^>]+>/g, '').trim()) next.push(e);
+    for (const rest of byRole.values()) for (const e of rest) if (e.type === 'shape' && e.placeholder === 'media') continue; else if (e.type !== 'text' || e.text.html.replace(/<[^>]+>/g, '').trim()) next.push(e);
     s.elements = [...next, ...(keep as SlideElement[])] as Draft<SlideElement>[];
-    const ids = new Set(s.elements.map((e) => e.id));
+    const ids = collectIds(s.elements as SlideElement[]); // builds can be on objects inside groups
     s.animations = s.animations.filter((a) => ids.has(a.elementId));
     s.layout = layoutId;
   });

@@ -35,6 +35,7 @@ function db(): Promise<IDBDatabase> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+  dbp.catch(() => { dbp = null; }); // try again next time
   return dbp;
 }
 
@@ -67,6 +68,8 @@ export function metaFor(deck: Deck, publishedId?: string | null): DocMeta {
 // Slides are stored individually ("docId/slideId") and only slides whose object
 // identity changed since the last save are written — immer's structural sharing
 // makes an autosave after a small edit O(edited slides), not O(deck).
+/** Saves in progress, per presentation. */
+const saving = new Map<string, Promise<void>>();
 const savedSlides = new Map<string, Map<string, Slide>>();
 const slideKey = (docId: string, slideId: string) => `${docId}/${slideId}`;
 const docRange = (docId: string) => IDBKeyRange.bound(`${docId}/`, `${docId}/\uffff`);
@@ -80,7 +83,15 @@ export function onDocSaved(fn: (deck: Deck) => void) { savedHooks.add(fn); retur
 export function onDocDeleted(fn: (id: string) => void) { deletedHooks.add(fn); return () => { deletedHooks.delete(fn); }; }
 
 /** Save a presentation. `quiet` skips the change listeners (used when the change came from the cloud). */
-export async function saveDoc(deck: Deck, opts: { quiet?: boolean } = {}): Promise<void> {
+export function saveDoc(deck: Deck, opts: { quiet?: boolean } = {}): Promise<void> {
+  // One at a time per presentation: each save writes what changed since the one before it.
+  const p = (saving.get(deck.id) ?? Promise.resolve()).catch(() => {}).then(() => writeDoc(deck, opts));
+  saving.set(deck.id, p);
+  p.catch(() => {}).finally(() => { if (saving.get(deck.id) === p) saving.delete(deck.id); });
+  return p;
+}
+
+async function writeDoc(deck: Deck, opts: { quiet?: boolean }): Promise<void> {
   const d = await db();
   const prevMeta = await idb.get<DocMeta>('meta', deck.id).catch(() => undefined);
   const known = savedSlides.get(deck.id);
@@ -107,6 +118,7 @@ export async function saveDoc(deck: Deck, opts: { quiet?: boolean } = {}): Promi
 }
 
 export async function loadDoc(id: string): Promise<Deck | undefined> {
+  await saving.get(id)?.catch(() => {}); // read what is being saved right now, not the version before
   const head = await idb.get<DocHead>('docs', id);
   if (!head) return undefined;
   if (head.slides) return head as Deck; // legacy single-record format
@@ -140,7 +152,7 @@ export async function deleteDoc(id: string, opts: { quiet?: boolean } = {}) {
   if (!opts.quiet) deletedHooks.forEach((h) => h(id));
 }
 
-export const listDocs = async () => (await idb.all<DocMeta>('meta')).sort((a, b) => b.updatedAt - a.updatedAt);
+export const listDocs = async () => (await Promise.allSettled([...saving.values()]), await idb.all<DocMeta>('meta')).sort((a, b) => b.updatedAt - a.updatedAt);
 
 // ---------------- Assets ----------------
 
@@ -194,7 +206,7 @@ export function loadAssetUrl(id: string): Promise<string | null> {
       urls.set(id, u);
       listeners.forEach((l) => l());
       return u;
-    }).catch(() => null);
+    }).catch(() => { pending.delete(id); return null; });
     pending.set(id, p);
   }
   return p;
@@ -254,6 +266,7 @@ export function assetBlob(id: string): Promise<Blob | null> {
       return res.ok ? await res.blob() : null;
     }).catch(() => null);
     blobCache.set(id, p);
+    void p.then((b) => { if (!b) blobCache.delete(id); }); // may arrive later
   }
   return p;
 }

@@ -337,7 +337,8 @@ export type TransitionType =
 
 export type Direction = 'left' | 'right' | 'up' | 'down';
 
-export type MorphMode = 'objects' | 'words' | 'characters';
+/** simple: text is never split up, and only things that clearly belong together morph; the rest fades. */
+export type MorphMode = 'simple' | 'objects' | 'words' | 'characters';
 
 /** A sound clip that plays with a transition or build, or once it has finished. */
 export interface Sound {

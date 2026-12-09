@@ -240,9 +240,11 @@ export function Canvas() {
 
   const selectedEls = useMemo(() => selection.map((id) => elById.get(id)).filter(Boolean) as SlideElement[], [selection, elById]);
 
+  const nextMove = useRef<(() => void) | null>(null);
   const flush = (fn: () => void) => {
     cancelAnimationFrame(raf.current);
-    raf.current = requestAnimationFrame(fn);
+    nextMove.current = fn;
+    raf.current = requestAnimationFrame(() => { nextMove.current = null; fn(); });
   };
 
   const lastDown = useRef<{ t: number; x: number; y: number } | null>(null);
@@ -396,7 +398,7 @@ export function Canvas() {
         }
         nb = { ...nb, w: Math.max(4, nb.w), h: Math.max(4, nb.h) };
         const ob = o.box;
-        const sx = nb.w / ob.w, sy = nb.h / ob.h;
+        const sx = ob.w ? nb.w / ob.w : 1, sy = ob.h ? nb.h / ob.h : 1; // a row of lines has no height
         const boxes = new Map<string, RB>();
         o.orig.forEach((b, id) => {
           if (o.ids.length === 1) boxes.set(id, { ...nb, rot: b.rot });
@@ -494,6 +496,10 @@ export function Canvas() {
     const o = op.current;
     op.current = null;
     cancelAnimationFrame(raf.current);
+    // the last movement may still be waiting for its frame
+    const last = nextMove.current;
+    nextMove.current = null;
+    if (o) last?.();
     setGuides([]); setMarquee(null); setInfo(null);
     if (!o) return;
     if (o.kind === 'resize' && o.started) {

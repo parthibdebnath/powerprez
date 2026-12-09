@@ -112,6 +112,8 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
   const player = useRef<PlayerControl>(null);
   const [state, setState] = useState<PlayerState | null>(null);
   const [grid, setGrid] = useState(false);
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
   const [laser, setLaser] = useState(false);
   const { idle, controls } = usePointer();
   const chan = useRef<BroadcastChannel | null>(null);
@@ -223,6 +225,7 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       if (e.metaKey || e.ctrlKey || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // typing an answer
+      if (e.key === 'Escape' && gridRef.current) { setGrid(false); e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (e.key === 'g' || e.key === 'G' || e.key === '-') { setGrid((g) => !g); e.stopImmediatePropagation(); }
       else if (e.key === 'l' || e.key === 'L') setLaser((x) => !x);
       else if (e.key === 'f' || e.key === 'F') toggleFs();

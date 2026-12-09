@@ -697,7 +697,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     const b = new SoundBoard();
     board.current = b;
     // The first slide's transition sound plays as the show starts.
-    const first = deck.slides[startIndex];
+    const first = deck.slides[cur]; // the start slide may be a skipped one
     if (first) b.play(first.transition.sound, first.id, 0);
     if (import.meta.env.DEV || QA) (window as unknown as { __ppSounds?: SoundBoard }).__ppSounds = b;
     return () => { b.dispose(); if (board.current === b) board.current = null; };
@@ -715,7 +715,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
 
   // ---------- Auto advance ----------
   useEffect(() => {
-    if (!slide || trans || playing || ended || step < steps.length) return;
+    if (!slide || trans || playing || ended || step < steps.length || screen !== 'none') return; // blacked out: wait
     const ms = slide.passThrough ? (slide.advanceAfter ?? 0) : slide.advanceAfter;
     if (ms == null || ms < 0) return;
     // In-between slides hand off immediately: wait only until the next slide (or its Morph)
@@ -733,7 +733,7 @@ export const Player = forwardRef<PlayerControl, Props>(function Player({ deck, s
     }
     const t = setTimeout(() => next(), ms);
     return () => clearTimeout(t);
-  }, [slide, trans, playing, ended, step, steps.length, next, prefetched, canArm, armedNow, nextSlide]);
+  }, [slide, trans, playing, ended, step, steps.length, next, prefetched, canArm, armedNow, nextSlide, screen]);
 
   // ---------- Keyboard ----------
   const typed = useRef('');

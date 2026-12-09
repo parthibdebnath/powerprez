@@ -220,6 +220,8 @@ export function TextEditor({ el, body, theme }: Props) {
   // Captured per instance so StrictMode's double effect run doesn't lose the click position.
   const caretRef = useRef(pendingCaret);
   const id = el.id;
+  // The slide this text is on: by the time the editor closes, another slide (often a duplicate with the same ids) may be showing.
+  const sid = useRef(useEditor.getState().slideId).current;
   const inset = el.type === 'shape' ? textInset(el.shape) : undefined;
 
   const fontEpoch = useFontEpoch();
@@ -292,17 +294,19 @@ export function TextEditor({ el, body, theme }: Props) {
       const html = sanitizeHtml(n.innerHTML);
       const empty = !htmlToText(html).trim();
       const st = useEditor.getState();
-      const slide = st.deck && findSlide(st.deck, st.slideId);
+      const slide = st.deck && findSlide(st.deck, sid);
       const cur = slide ? findDeep(slide.elements, id) : undefined;
+      const stored = cur?.type === 'text' || cur?.type === 'shape' ? cur.text?.html : undefined;
+      if (stored !== shown.current) { emit(); return; } // changed from outside as the editor closed (Undo): that wins
       const topLevel = !!slide?.elements.some((e) => e.id === id);
       if (cur?.type === 'text' && empty && !cur.placeholder && !sliderOf(cur.input) && topLevel) {
         update((d) => {
-          const s = findSlide(d, st.slideId);
+          const s = findSlide(d, sid);
           if (s) { s.elements = s.elements.filter((e) => e.id !== id); s.animations = s.animations.filter((a) => a.elementId !== id); }
         }, { key: 'text:' + id });
         useEditor.setState({ selection: st.selection.filter((x) => x !== id) });
-      } else if (cur) {
-        updateElements([id], (e) => { if (e.type === 'text') e.text.html = html; else if (e.type === 'shape' && e.text) e.text.html = html; }, { key: 'text:' + id });
+      } else if (cur && html !== stored) {
+        update((d) => { const s = findSlide(d, sid), e = s && findDeep(s.elements as SlideElement[], id); if ((e?.type === 'text' || e?.type === 'shape') && e.text) e.text.html = html; }, { key: 'text:' + id });
       }
       emit();
     };
