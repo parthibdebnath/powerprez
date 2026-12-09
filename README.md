@@ -130,6 +130,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `slider.mjs [outdir] [baseURL]` | Answer fields with a slider: inspector settings, dragging by mouse and touch, typing, Esc, turned / flipped / grouped / oval / glass boxes, self-sizing boxes, Morph, presenter view → audience window, slow CPU, safe mode |
 | `glass-shift.mjs` | A liquid-glass lens shows what lies beneath it in the same place at different screen sizes and pixel densities (editor and slideshow) |
 | `glass-perf.mjs [throttle]` | Production build: glass vs. plain shape for dragging, typing, slide switching, builds, sweeps and Morph, CPU-throttled |
+| `text-format.mjs [outdir] [baseURL]` | The Text panel shows what the text really looks like and changes exactly that: boxes, carets, selections, mixed sizes, several boxes, shrunk text, shortcuts, undo while editing |
 | `autofit.mjs` | Resize Box to Fit Text and Fit Box Tightly Around Text: text boxes, placeholders, shapes (glass ones too), typing, font changes, anchoring |
 | `passthrough-gap.mjs` | In-between slides hand off without a pause: frame-by-frame stillness at each join (fade, push, Morph, builds, chains, busy slides) |
 | `sounds.mjs [outdir]` | Sounds on builds and transitions: picks an audio file in the inspector, presents, and checks each clip starts on time, plays, loops and stops |

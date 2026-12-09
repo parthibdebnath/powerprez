@@ -17,6 +17,7 @@ import { uid, unionBox, aabb, textToHtml, escapeHtml } from '../model/util';
 import { importImage, importMedia, pickFiles } from '../io/images';
 import { sanitizeHtml } from '../render/sanitize';
 import { stripInline, setListType } from './textOps';
+import { mapHtmlSizes, shownStyle, textZoom } from './textFormat';
 import { THEMES } from '../model/themes';
 
 const S = () => useEditor.getState();
@@ -652,6 +653,18 @@ export function setTextStyle(patch: Partial<TextStyle>, key?: string) {
   }, { key });
 }
 
+/** Change the size of all selected text, each part from its own size (for text of mixed sizes). */
+export function mapFontSizes(step: (n: number) => number, key?: string) {
+  const zoom = new Map(S().selection.map((id) => [id, textZoom(id)])); // shrunk text steps from the size it's shown at
+  updateElements(S().selection, (e) => {
+    const t = e.type === 'text' || e.type === 'shape' ? e.text : null;
+    if (!t) return;
+    const fn = (n: number) => step(Math.round(n * (zoom.get(e.id) ?? 1) * 10) / 10);
+    t.html = mapHtmlSizes(t.html, t.style, fn);
+    t.style.fontSize = fn(t.style.fontSize);
+  }, { key });
+}
+
 export function setList(type: 'none' | 'ul' | 'ol') {
   updateElements(S().selection, (e) => {
     if (e.type === 'text') e.text.html = setListType(e.text.html, type);
@@ -675,7 +688,7 @@ export function copyStyle() {
   const e = selectedElements()[0];
   if (!e) return;
   const st: Record<string, unknown> = { opacity: e.opacity, shadow: e.shadow };
-  if (e.type === 'shape' || e.type === 'text') { st.fill = e.fill; st.stroke = e.stroke; st.textStyle = e.text?.style; }
+  if (e.type === 'shape' || e.type === 'text') { st.fill = e.fill; st.stroke = e.stroke; st.textStyle = e.text ? shownStyle(e.text) : undefined; }
   if (e.type === 'image') { st.stroke = e.stroke; st.radius = e.radius; st.filters = e.filters; }
   if (e.type === 'line') { st.stroke = e.stroke; st.startArrow = e.startArrow; st.endArrow = e.endArrow; }
   styleClip = st as Partial<SlideElement>;

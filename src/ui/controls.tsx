@@ -70,16 +70,33 @@ export function Slider({ value, min = 0, max = 1, step = 0.01, onChange, onCommi
 
 // ---------------- Number field with stepper ----------------
 
-export function NumberField({ value, onChange, min = -Infinity, max = Infinity, step = 1, unit, precision = 0, width = 64, placeholder, scrub, title }: {
+export function NumberField({ value, onChange, min = -Infinity, max = Infinity, step = 1, unit, precision = 0, width = 64, placeholder, scrub, title, onStep, onEnter }: {
   value: number | null; onChange: (v: number) => void; min?: number; max?: number; step?: number; unit?: string;
   precision?: number; width?: number; placeholder?: string; scrub?: ReactNode; title?: string;
+  /** Step up/down when there is no single value (mixed). */
+  onStep?: (d: number) => void;
+  /** After Enter (e.g. to go back to the text being edited). */
+  onEnter?: () => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  const typed = useRef(false); // the field holds something not applied yet
   const fmt = (v: number | null) => (v == null || Number.isNaN(v) ? '' : String(Number(v.toFixed(precision))));
   const [text, setText] = useState(fmt(value));
   const [focused, setFocused] = useState(false);
-  useEffect(() => { if (!focused) setText(fmt(value)); }, [value, focused]); // eslint-disable-line
+  useEffect(() => { if (!typed.current) setText(fmt(value)); }, [value, focused]); // eslint-disable-line
+  // Apply what was typed before a click elsewhere changes what is selected, so it can't land on the wrong object.
+  useEffect(() => {
+    if (!focused) return;
+    const down = (e: PointerEvent) => { if (typed.current && !input.current?.parentElement?.contains(e.target as Node)) input.current?.blur(); };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [focused]);
 
   const commit = (t: string) => {
+    // only looking at a value (or leaving it as it was) must not change anything
+    if (!typed.current) return;
+    typed.current = false;
+    if (!t.trim()) { setText(fmt(value)); return; }
     // allow simple math: "100+20", "50%"? keep it to arithmetic
     let v = Number(t.replace(/[^\d.+\-*/() ]/g, ''));
     if (Number.isNaN(v) && /^[\d.+\-*/() ]+$/.test(t)) { try { v = Function(`"use strict";return (${t})`)() as number; } catch { v = NaN; } }
@@ -88,7 +105,15 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
     onChange(v);
     setText(fmt(v));
   };
-  const bump = (d: number) => { const v = clamp((value ?? 0) + d, min, max); onChange(Number(v.toFixed(Math.max(precision, 4)))); };
+  const bump = (d: number) => {
+    if (typed.current) { // step from the number just typed
+      const t = Number(text);
+      typed.current = false;
+      if (text.trim() && Number.isFinite(t)) { const v = Number(clamp(t + d, min, max).toFixed(Math.max(precision, 4))); setText(fmt(v)); onChange(v); return; }
+    }
+    if (value == null && onStep) { onStep(d); return; }
+    const v = clamp((value ?? 0) + d, min, max); onChange(Number(v.toFixed(Math.max(precision, 4))));
+  };
 
   const scrubStart = (e: React.PointerEvent) => {
     if (value == null) return;
@@ -108,16 +133,17 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
     <span className="numfield" style={{ width }} title={title}>
       {scrub && <span className="scrub" onPointerDown={scrubStart}>{scrub}</span>}
       <input
+        ref={input}
         className="field"
         value={text}
         placeholder={placeholder ?? (value == null ? '—' : '')}
         inputMode="decimal"
         onFocus={(e) => { setFocused(true); e.target.select(); }}
         onBlur={(e) => { setFocused(false); commit(e.target.value); }}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => { typed.current = true; setText(e.target.value); }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') { commit((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).select(); }
-          else if (e.key === 'Escape') { setText(fmt(value)); (e.target as HTMLInputElement).blur(); }
+          if (e.key === 'Enter') { e.preventDefault(); commit((e.target as HTMLInputElement).value); if (onEnter) onEnter(); else (e.target as HTMLInputElement).select(); }
+          else if (e.key === 'Escape') { typed.current = false; setText(fmt(value)); (e.target as HTMLInputElement).blur(); }
           else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
             bump((e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1));

@@ -6,7 +6,8 @@ import { mixColor, parseColor, resolveColor, hexToHsv, hsvToHex, aabb, unionBox,
 import { resizeBox } from '../editor/geometry';
 import { THEMES } from '../model/themes';
 import { useEditor, loadDeck, update, undo, redo, beginGesture, endGesture, updateElements, select } from '../store/editor';
-import { makeDeck, makeShape } from '../model/defaults';
+import { makeDeck, makeShape, textBody, textStyle } from '../model/defaults';
+import { bodyFormat, mapHtmlSizes, pointAt, posOf } from '../editor/textFormat';
 import * as C from '../editor/commands';
 import { migrateDeck } from '../model/migrate';
 import type { Deck } from '../model/types';
@@ -162,5 +163,37 @@ describe('editor store & commands', () => {
     expect(m.width).toBe(1920);
     expect(m.slides[0].transition.type).toBe('none');
     expect(m.settings.loop).toBe(false);
+  });
+});
+
+describe('what text really looks like', () => {
+  const body = (html: string, style = {}) => textBody(html, { fontSize: 80, ...style });
+  it('uses the overrides in the text, not the base style', () => {
+    const f = bodyFormat(body('<p><span style="font-size: 36px; color: rgb(1, 2, 3)"><b>Hi</b></span></p>'));
+    expect([f.fontSize, f.color, f.fontWeight]).toEqual([36, 'rgb(1, 2, 3)', 700]);
+    expect(bodyFormat(body('<p>Hi</p>')).fontSize).toBe(80);
+  });
+  it('null where it differs', () => {
+    const f = bodyFormat(body('<p><span style="font-size: 36px">a</span>b</p>'));
+    expect(f.fontSize).toBe(null);
+    expect(f.fontWeight).toBe(400);
+  });
+  it('empty text keeps the format it would be typed with', () => {
+    expect(bodyFormat(body('<p><span style="font-size: 36px"><br></span></p>')).fontSize).toBe(36);
+  });
+  it('steps each size from its own', () => {
+    expect(mapHtmlSizes('<p><span style="font-size: 36px">a</span>b</p>', textStyle(), (n) => n + 1)).toContain('37px');
+  });
+  it('positions survive rewriting', () => {
+    const a = document.createElement('div'), b = document.createElement('div');
+    a.innerHTML = '<p>ab<span>cd</span></p><p><br></p><p>ef</p>';
+    b.innerHTML = '<p>abcd</p><p><br></p><p>ef</p>';
+    const p = posOf(a, a.querySelector('span')!.firstChild!, 1);
+    expect(pointAt(b, p)).toEqual([b.firstChild!.firstChild, 3]);
+    expect(pointAt(b, posOf(a, a.children[1], 0))).toEqual([b.children[1], 0]);
+    expect(pointAt(b, posOf(a, a.children[2].firstChild!, 0))).toEqual([b.children[2].firstChild, 0]);
+  });
+  it('list changes keep the format of each line', () => {
+    expect(setListType('<ul><li style="font-size: 30px">a</li></ul>', 'none')).toBe('<p style="font-size: 30px">a</p>');
   });
 });

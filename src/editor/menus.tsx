@@ -7,7 +7,8 @@ import { SHAPES, SHAPE_GROUPS } from '../model/shapes';
 import { LAYOUTS } from '../model/defaults';
 import { TRANSITIONS } from '../engine/transitions';
 import type { ShapeKind, ChartType } from '../model/types';
-import { execFormat, getActiveEditor, insertLinkAtSelection } from './TextEditor';
+import { alignText, clearTextFormat, execFormat, getActiveEditor, insertLinkAtSelection, mapTextSizes } from './TextEditor';
+import { bodyFormat } from './textFormat';
 import { promptDialog } from '../ui/Dialog';
 import { openCloud } from '../ui/Cloud';
 import type { Pt } from '../model/util';
@@ -54,25 +55,19 @@ async function renameObject() {
 
 const textCmd = (cmd: string) => () => {
   if (getActiveEditor()) { execFormat(cmd); return; }
-  const els = selectedElements();
-  const first = els.find((e) => e.type === 'text' || (e.type === 'shape' && e.text));
-  const st = first && (first.type === 'text' ? first.text.style : first.type === 'shape' ? first.text?.style : null);
-  if (!st) return;
-  if (cmd === 'bold') C.setTextStyle({ fontWeight: st.fontWeight >= 600 ? 400 : 700 });
-  if (cmd === 'italic') C.setTextStyle({ italic: !st.italic });
-  if (cmd === 'underline') C.setTextStyle({ underline: !st.underline });
-  if (cmd === 'strikeThrough') C.setTextStyle({ strike: !st.strike });
+  // on for all of the selected text → off, otherwise on
+  const shown = selectedElements().flatMap((e) => ((e.type === 'text' || e.type === 'shape') && e.text ? [bodyFormat(e.text)] : []));
+  if (!shown.length) return;
+  if (cmd === 'bold') C.setTextStyle({ fontWeight: shown.every((f) => (f.fontWeight ?? 0) >= 600) ? 400 : 700 });
+  if (cmd === 'italic') C.setTextStyle({ italic: !shown.every((f) => f.italic) });
+  if (cmd === 'underline') C.setTextStyle({ underline: !shown.every((f) => f.underline) });
+  if (cmd === 'strikeThrough') C.setTextStyle({ strike: !shown.every((f) => f.strike) });
 };
 
+const SIZE_STEPS = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96, 112, 128, 144, 160, 192, 224, 256, 288, 320];
 export function fontSizeStep(dir: 1 | -1) {
-  const els = selectedElements();
-  const first = els.find((e) => e.type === 'text' || (e.type === 'shape' && e.text));
-  const st = first && (first.type === 'text' ? first.text.style : first.type === 'shape' ? first.text?.style : null);
-  if (!st) return;
-  const steps = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96, 112, 128, 144, 160, 192, 224, 256, 288, 320];
-  const cur = st.fontSize;
-  const next = dir > 0 ? steps.find((s) => s > cur) ?? cur + 32 : [...steps].reverse().find((s) => s < cur) ?? Math.max(6, cur - 2);
-  C.setTextStyle({ fontSize: next });
+  const step = (cur: number) => (dir > 0 ? SIZE_STEPS.find((s) => s > cur) ?? cur + 32 : [...SIZE_STEPS].reverse().find((s) => s < cur) ?? Math.max(6, cur - 2));
+  if (getActiveEditor()) mapTextSizes(step); else C.mapFontSizes(step);
 }
 
 export function menuBar(): { title: string; items: () => MenuItem[] }[] {
@@ -168,12 +163,12 @@ export function menuBar(): { title: string; items: () => MenuItem[] }[] {
         { label: 'Bigger', shortcut: 'Mod+Shift+.', action: () => fontSizeStep(1) },
         { label: 'Smaller', shortcut: 'Mod+Shift+,', action: () => fontSizeStep(-1) },
         'sep',
-        { label: 'Align Text', submenu: (['left', 'center', 'right', 'justify'] as const).map((a) => ({ label: a[0].toUpperCase() + a.slice(1), shortcut: `Mod+Shift+${{ left: 'L', center: 'E', right: 'R', justify: 'J' }[a]}`, action: () => (getActiveEditor() ? execFormat({ left: 'justifyLeft', center: 'justifyCenter', right: 'justifyRight', justify: 'justifyFull' }[a]) : C.setTextStyle({ align: a })) })) },
+        { label: 'Align Text', submenu: (['left', 'center', 'right', 'justify'] as const).map((a) => ({ label: a[0].toUpperCase() + a.slice(1), shortcut: `Mod+Shift+${{ left: 'L', center: 'E', right: 'R', justify: 'J' }[a]}`, action: () => (getActiveEditor() ? alignText(a) : C.setTextStyle({ align: a })) })) },
         { label: 'Bulleted List', shortcut: 'Mod+Shift+8', action: () => (getActiveEditor() ? execFormat('insertUnorderedList') : C.setList('ul')) },
         { label: 'Numbered List', shortcut: 'Mod+Shift+7', action: () => (getActiveEditor() ? execFormat('insertOrderedList') : C.setList('ol')) },
         { label: 'No List', action: () => C.setList('none') },
         'sep',
-        { label: 'Clear Formatting', shortcut: 'Mod+\\', action: () => (getActiveEditor() ? execFormat('removeFormat') : C.clearFormatting()) },
+        { label: 'Clear Formatting', shortcut: 'Mod+\\', action: () => (getActiveEditor() ? clearTextFormat() : C.clearFormatting()) },
         { label: 'Copy Style', shortcut: 'Mod+Alt+C', action: C.copyStyle },
         { label: 'Paste Style', shortcut: 'Mod+Alt+V', action: C.pasteStyle },
       ],

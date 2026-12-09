@@ -45,7 +45,9 @@ export function stripInline(html: string, props: string[]): string {
 /** Toggle list type for the whole body. */
 export function setListType(html: string, type: 'none' | 'ul' | 'ol'): string {
   const d = inertDiv(html);
-  const paras: string[] = [];
+  const paras: { html: string; attr: string }[] = [];
+  // a line keeps its own size, colour and alignment
+  const attr = (c: Element) => (c.getAttribute('style') ? ` style="${c.getAttribute('style')!.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"` : '');
   const collect = (n: Element) => {
     Array.from(n.children).forEach((c) => {
       if (c.tagName === 'UL' || c.tagName === 'OL') collect(c);
@@ -53,15 +55,15 @@ export function setListType(html: string, type: 'none' | 'ul' | 'ol'): string {
         // nested lists inside li
         const clone = c.cloneNode(true) as HTMLElement;
         clone.querySelectorAll('ul,ol').forEach((x) => x.remove());
-        paras.push(clone.innerHTML || '<br>');
+        paras.push({ html: clone.innerHTML || '<br>', attr: attr(c) });
         c.querySelectorAll(':scope > ul, :scope > ol').forEach((x) => collect(x));
-      } else paras.push(c.outerHTML);
+      } else paras.push({ html: c.outerHTML, attr: '' });
     });
   };
   collect(d);
-  if (!paras.length) paras.push('<br>');
-  if (type === 'none') return paras.map((p) => `<p>${p}</p>`).join('');
-  return `<${type}>${paras.map((p) => `<li>${p}</li>`).join('')}</${type}>`;
+  if (!paras.length) paras.push({ html: '<br>', attr: '' });
+  if (type === 'none') return paras.map((p) => `<p${p.attr}>${p.html}</p>`).join('');
+  return `<${type}>${paras.map((p) => `<li${p.attr}>${p.html}</li>`).join('')}</${type}>`;
 }
 
 export function listTypeOf(html: string): 'none' | 'ul' | 'ol' | 'mixed' {
