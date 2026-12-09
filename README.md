@@ -141,6 +141,7 @@ These scripts use the system Chrome through `puppeteer-core`. Run `npm run dev` 
 | `spotlight.mjs [outdir] [baseURL]` | Spotlight effect: fast moves between spotlighted objects, clicks, tooltips and builds always end with every object back at its own opacity |
 | `morph-simple.mjs [outdir] [baseURL]` | Morph by Simple: text is never split, unrelated text fades, the same text moves and grows as one |
 | `morph-dash.mjs [outdir] [baseURL]` | A dash in the same place on both slides stays put through a Morph in every mode, including shrunk text, mixed sizes, theme fonts and line shapes |
+| `video-fullscreen.mjs [outdir] [baseURL]` | A video going full screen and back keeps the show going full screen; online videos show no hover tooltip |
 | `morph-text-perf.mjs [throttle]` | Frame times of a letter-by-letter Morph on a long paragraph |
 | `cloud-sync.mjs` | Cloud library with two simulated devices: create, autosave, encryption at rest, sign-in elsewhere, media, live updates, offline edits, conflicts, deletions |
 | `interactive.mjs`, `presenter-interactive.mjs` | Hover/click effects, zoom links into skipped slides, Back and return-at-end, new builds, presenter → audience mirroring |

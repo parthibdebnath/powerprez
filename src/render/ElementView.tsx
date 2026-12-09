@@ -322,7 +322,8 @@ const MediaView = memo(function MediaView({ el, mode }: { el: MediaElement; mode
   const e = !src && el.url ? embedUrl(el.url) : null;
   // YouTube/Vimeo → iframe player. Any other link (even on an 'embed' object) plays natively below.
   if (e || (el.kind === 'embed' && !el.url)) {
-    if (live && e) return <iframe src={e + (el.autoplay ? '&autoplay=1' : '')} style={{ ...style, border: 0 }} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen title={el.name} />;
+    // aria-label, not title: a title shows as a tooltip that sits under the pointer over the video
+    if (live && e) return <iframe src={e + (el.autoplay ? '&autoplay=1' : '')} style={{ ...style, border: 0 }} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen aria-label={el.name} />;
     return <div className="media-ph" style={style}><span>▶︎ {el.url ? 'Online video' : 'No video'}</span></div>;
   }
   if (el.kind === 'audio') {

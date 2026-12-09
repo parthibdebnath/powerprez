@@ -161,12 +161,23 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       wantFs = false;
       document.documentElement.requestFullscreen?.().then(lockEsc, () => {});
     };
+    // What was full screen last: the page, or a video on it (its own full-screen button).
+    let fsEl: Element | null = document.fullscreenElement;
     const onFs = () => {
       const now = !!document.fullscreenElement;
+      const was = fsEl;
+      fsEl = document.fullscreenElement;
       setFs(now);
       if (now) { lockEsc(); manualFs.current = false; return; }
       const wasLocked = escLocked;
       escLocked = false;
+      if (was && was !== document.documentElement && !manualFs.current && !presenterMode) {
+        // A video (a YouTube player, or a video's own controls) left full screen and the browser took
+        // the page out with it: carry on with the show, full screen again (or at the next click or key).
+        wantFs = true;
+        document.documentElement.requestFullscreen?.().then(() => { wantFs = false; lockEsc(); }, () => {});
+        return;
+      }
       if (!manualFs.current && !presenterMode) {
         // Without the Esc lock, a full-screen exit while the window is in front is taken as Esc
         // (the browser swallows that key); one while it's hidden or just lost focus is not.
@@ -225,6 +236,12 @@ export function Slideshow({ deck: deckProp, start, presenter, onExit, audienceUr
       if (e.metaKey || e.ctrlKey || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // typing an answer
+      // Esc while a video on the slide is full screen: back to the slide, not the end of the show
+      if (e.key === 'Escape' && document.fullscreenElement && document.fullscreenElement !== document.documentElement) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        document.exitFullscreen().catch(() => {});
+        return;
+      }
       if (e.key === 'Escape' && gridRef.current) { setGrid(false); e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (e.key === 'g' || e.key === 'G' || e.key === '-') { setGrid((g) => !g); e.stopImmediatePropagation(); }
       else if (e.key === 'l' || e.key === 'L') setLaser((x) => !x);
