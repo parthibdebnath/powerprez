@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, FolderOpen, Sparkles, MousePointerClick, Projector, Search, MoreHorizontal, Cloud, CloudUpload, CloudDownload } from 'lucide-react';
+import { Play, Plus, FolderOpen, Sparkles, MousePointerClick, Projector, Search, MoreHorizontal, Cloud, CloudUpload, CloudDownload } from 'lucide-react';
 import { listDocs, deleteDoc, loadDoc, saveDoc, type DocMeta } from '../io/db';
 import { navigate } from '../router';
 import { SlideThumb } from '../render/SlideView';
@@ -15,7 +15,7 @@ import { saveDeckToFile, openDeckFile } from '../io/file';
 import { migrateDeck } from '../model/migrate';
 import { setAppearance, useUI } from '../store/ui';
 import { useCloud, pullDoc, type CloudInfo } from '../io/cloud';
-import { SCREEN_TEST_ID } from './loadPublic';
+import { SCREEN_TEST_ID, BUILT_IN } from './loadPublic';
 import { CloudChip } from '../ui/Cloud';
 import { alertDialog } from '../ui/Dialog';
 
@@ -139,6 +139,13 @@ export function Home() {
           <div className="home-section-head"><h2>{examplesFirst ? 'Examples' : 'Recents'}</h2></div>
           {docs === null ? null : (
             <div className="doc-grid">
+              {Object.entries(BUILT_IN).filter(([, b]) => match(b.title)).map(([id, b]) => (
+                <button key={id} className="doc-card built-in" onClick={() => navigate(`/p/${id}`)}>
+                  <div className="doc-thumb"><img src={`${import.meta.env.BASE_URL}decks/${id}/thumb.png`} alt="" loading="lazy" /><span className="doc-badge"><Play size={10} fill="currentColor" /> Present</span></div>
+                  <div className="doc-name">{b.title}</div>
+                  <div className="doc-date">{b.subtitle}</div>
+                </button>
+              ))}
               <button className="doc-card screen-test" onClick={() => navigate(`/p/${SCREEN_TEST_ID}`)}>
                 <div className="doc-thumb tour-thumb screen-test"><Projector size={28} /><span>Screen & Stress Test</span></div>
                 <div className="doc-name">Test a computer & projector</div>
